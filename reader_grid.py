@@ -1,4 +1,4 @@
-import csv, io, re, subprocess
+import csv, io, re, subprocess, json
 import cv2
 import numpy as np
 
@@ -110,21 +110,31 @@ def _grid_text(im, folder, run, variant=0):
     p=folder/'header.png'
     cv2.imwrite(str(p),cv2.resize(im[:ys[0]],None,fx=2,fy=2,interpolation=cv2.INTER_CUBIC))
     head=run(['tesseract',str(p),'stdout','-l','eng','--psm','6'],20)
-    result=[head]; count=0
+    result=[head]; count=0; team=0; partial=[]
+    def numval(v):
+        return int(v) if re.fullmatch(r'-?\d+',v) else None
     for c,name in zip(cells,labels):
         num,mins,pts,*rest=c
-        if not re.fullmatch(r'\d{1,3}:\d{2}',mins) or not pts.isdigit():continue
-        total=mins.startswith('200:') or mins.startswith('225:') or mins.startswith('250:')
-        if not total and (not num.isdigit() or not name):continue
+        total=bool(re.fullmatch(minute,mins) and int(mins.split(':')[0])>=200)
+        identified=bool(re.search(r'[A-Za-z]{2}',name) and (num.isdigit() or (re.fullmatch(minute,mins) and sum('/' in x for x in rest[:3])>=2)))
         shots=rest[:3];tail=rest[3:]
-        if not all(re.fullmatch(r'\d+/\d+',v) for v in shots):continue
+        if not (total or identified):continue
+        if not re.fullmatch(minute,mins) or not shot_ok([pts,*shots]) or (not total and not num.isdigit()):
+            if not total and team<2:
+                p={'team':team,'name':name,'number':numval(num),'min':mins if re.fullmatch(minute,mins) else '', 'pts':numval(pts)}
+                for mk,ak,v in zip(('m2','m3','mf'),('a2','a3','af'),shots):
+                    p[mk],p[ak]=tuple(map(int,v.split('/'))) if re.fullmatch(shot,v) else (None,None)
+                for k,v in zip(('oreb','dreb','reb','ast','stl','to','blocks','blocked','pf','fd','val','pm'),tail):p[k]=numval(v)
+                partial.append('JSP_PARTIAL '+json.dumps(p,ensure_ascii=False))
+            continue
         ma=[tuple(map(int,v.split('/'))) for v in shots]
-        if any(m>a for m,a in ma) or sum(m*k for (m,a),k in zip(ma,[2,3,1]))!=int(pts):continue
         shottext=' '.join(f'{m}/{a} {100*m/a if a else 0:.1f}' for m,a in ma)
         tailtext=' '.join(tail) if all(re.fullmatch(r'-?\d+',v) for v in tail) else '?'
         result.append(f'{"Totales" if total else num+" "+name} {mins} {pts} {shottext} {tailtext}')
-        if not total:count+=1
-    return '\n'.join(result) if count>=6 and sum(l.startswith('Totales ') for l in result)>=2 else None
+        if total:team+=1
+        else:count+=1
+    return '\n'.join(result+partial) if count>=6 and team==2 else None
+
 
 
 def quality(text):

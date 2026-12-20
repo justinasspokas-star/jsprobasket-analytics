@@ -3,12 +3,23 @@ import os, json, re, subprocess, tempfile, threading, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+from reader_guard import MAX_BYTES, MAX_OUTPUT, READER_SECONDS, Rejected, Limiter, client_key, read_length, read_body, validate_file, prepare_image
+from reader_formats import normalize_document, deskew
 ROOT=Path(__file__).resolve().parent
-MAX=35*1024*1024
-SLOTS=threading.BoundedSemaphore(2)
+MAX=MAX_BYTES
+SLOTS=threading.BoundedSemaphore(1)
+LIMITER=Limiter()
+CLOCK=threading.local()
+HOSTED=os.getenv('RENDER','').lower()=='true'
+os.environ.setdefault('OMP_THREAD_LIMIT','1')
+os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
+os.environ.setdefault('OPENCV_IO_MAX_IMAGE_PIXELS','24000000')
 
 def run(args, timeout=40):
-    p=subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, env={**os.environ,'OMP_THREAD_LIMIT':'1'})
+    left=getattr(CLOCK,'deadline',time.monotonic()+timeout)-time.monotonic()
+    if left<=0:raise subprocess.TimeoutExpired(args,timeout)
+    p=subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=min(timeout,left), env={**os.environ,'OMP_THREAD_LIMIT':'1','OPENBLAS_NUM_THREADS':'1'})
+    if len(p.stdout)>MAX_OUTPUT:raise ValueError('Extracted document is too large.')
     if p.returncode: raise ValueError('Document reader could not process this file. Check its format and try again.')
     return p.stdout.decode('utf-8','replace')
 
@@ -21,6 +32,9 @@ def photo_ocr(path):
     h,w=im.shape
     scale=min(1,3600/max(w,h))
     if scale<1: im=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+    cv2.setNumThreads(1)
+    im=deskew(im)
+    normalized=path.parent/(path.stem+'-normalized.png');cv2.imwrite(str(normalized),im);path=normalized
     h,w=im.shape
     # Prefer the grid-aware reader for FEB screenshots; bound its wall-clock budget.
     started=time.monotonic()
@@ -45,7 +59,8 @@ def photo_ocr(path):
 def recognize(data,ctype):
     with tempfile.TemporaryDirectory(prefix='jsp-') as td:
         folder=Path(td)
-        if data[:5]==b'%PDF-' or ctype=='application/pdf':
+        kind=validate_file(data,ctype)
+        if kind=='pdf':
             path=folder/'box.pdf';path.write_bytes(data)
             info=run(['pdfinfo',str(path)],8);m=re.search(r'^Pages:\s+(\d+)',info,re.M)
             if not m: raise ValueError('Could not determine PDF page count.')
@@ -65,27 +80,33 @@ def recognize(data,ctype):
                 if cv2.countNonZero(cv2.threshold(image,234,255,cv2.THRESH_BINARY_INV)[1])<=8: continue
                 if used_ocr>=2: raise ValueError('More than two scanned pages. Upload one or two pages at a time.')
                 texts[i-1]=photo_ocr(stem.with_suffix('.png'));used_ocr+=1
-            return {'text':'\n'.join(texts),'method':'ocr' if used_ocr else 'digital_pdf'}
-        if not (data.startswith(b'\x89PNG\r\n\x1a\n') or data.startswith(b'\xff\xd8\xff') or (data[:4]==b'RIFF' and data[8:12]==b'WEBP')):raise ValueError('Use a JPG, PNG, WebP or PDF file.')
-        path=folder/'image';path.write_bytes(data)
-        return {'text':photo_ocr(path),'method':'ocr'}
+            raw='\n'.join(texts)
+            if len(raw.encode('utf-8'))>MAX_OUTPUT:raise ValueError('Extracted document is too large.')
+            return {'text':normalize_document(raw),'method':'ocr' if used_ocr else 'digital_pdf'}
+        path=folder/'image.png';prepare_image(data,path)
+        return {'text':normalize_document(photo_ocr(path)),'method':'ocr'}
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(8)
+        super().setup()
     def log_message(self,format,*args): pass # no filenames/content or IPs logged
     def reply(self,status,data,ctype='application/json'):
         if isinstance(data,dict): data=json.dumps(data,ensure_ascii=False).encode()
-        self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store' if ctype=='application/json' else 'no-cache');self.end_headers()
+        self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','strict-origin-when-cross-origin');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Connection','close');self.close_connection=True
+        if status in (429,503):self.send_header('Retry-After','60' if status==503 else '600')
+        self.send_header('Cache-Control','no-store' if ctype=='application/json' else 'no-cache');self.end_headers()
         try:self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'23.0'})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'44.0','max_upload_mb':20})
         routes={'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()
         if name=='index.html':
             data=data.replace(b'window.JSP_NATIVE_READER = false;',b'window.JSP_NATIVE_READER = true;',1)
-            data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V23.0')
+            data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V44.0')
             data=data.replace(b'Processed in your browser',b'Processed by the hosted reader').replace(b'Procesado en tu navegador',b'Procesado por el lector alojado')
             patch="<script>\n(function(){\nconst priorParse=parse;\nparse=function(text){\nconst partial=[],clean=String(text).split('\\n').filter(line=>{\nif(!line.startsWith('JSP_PARTIAL '))return true;\ntry{partial.push(JSON.parse(line.slice(12)))}catch(e){}return false\n}).join('\\n');\nconst m=priorParse(clean);\nfor(const p of partial){\nconst t=m.teams[p.team];\nif(!t||!p.name||t.players.some(x=>(p.number!=null&&x.number===p.number)||x.name===p.name))continue;\ndelete p.team;t.players.push(p);\nm.warnings.push(fast18('Incomplete OCR row — review: ','Fila OCR incompleta — revisar: ')+p.name)\n}\nreturn m;\n};\nconst priorIssues=rowIssues11;\nrowIssues11=function(p){\nconst out=priorIssues(p);\nfor(const k of ['m2','a2','m3','a3','mf','af','oreb','dreb','reb'])if(p[k]==null)out.push(k);\nif(['oreb','dreb','reb'].every(k=>Number.isFinite(p[k]))&&p.oreb+p.dreb!==p.reb)out.push('oreb','dreb','reb');\nreturn [...new Set(out)];\n};\nconst priorChecks23=refreshChecks;\nrefreshChecks=function(){\npriorChecks23();\nfor(const t of state.teams){\nfor(const [k,label] of [['m2','2PM'],['a2','2PA'],['m3','3PM'],['a3','3PA'],['mf','FTM'],['af','FTA']]){\nif(!Number.isFinite(t.total[k])||!t.players.length||!t.players.every(p=>Number.isFinite(p[k])))continue;\nconst sum=t.players.reduce((n,p)=>n+p[k],0);\nif(sum===t.total[k])continue;\nconst message=fast18('Player sum: ','Suma de jugadores: ')+sum+' · '+fast18('Printed team total: ','Total del acta: ')+t.total[k]+' · '+fast18('Review this shooting column against the source.','Comprueba esta columna de tiros con el original.');\n$('warnings').insertAdjacentHTML('beforeend','<div class=\"notice\"><strong>'+esc(t.name)+' · '+label+'</strong><p>'+esc(message)+'</p></div>');\n}\n}\n};\n\n})();\n</script>".encode('utf-8')
             # Insert only before the actual closing body, not HTML in a JS string.
@@ -95,18 +116,46 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200,data,ctype)
     def do_POST(self):
         if urlsplit(self.path).path!='/api/recognize':return self.reply(404,{'error':'Not found'})
-        try:n=int(self.headers.get('Content-Length','0'))
-        except ValueError:return self.reply(400,{'error':'Invalid request length.'})
-        if not 0<n<=MAX:return self.reply(413,{'error':'File must be between 1 byte and 35 MB.'})
-        if not SLOTS.acquire(blocking=False):return self.reply(503,{'error':'Reader is busy. Please retry.'})
+        if self.headers.get('Sec-Fetch-Site')=='cross-site':
+            return self.reply(403,{'error':'Cross-site recognition requests are not allowed.'})
         try:
-            self.connection.settimeout(25);data=self.rfile.read(n)
-            if len(data)!=n:raise ValueError('Incomplete upload.')
-            result=recognize(data,self.headers.get('Content-Type','').split(';')[0]);self.reply(200,result)
+            n=read_length(self.headers)
+            ctype=self.headers.get('Content-Type','').split(';')[0].strip().lower()
+            if ctype not in ('','application/octet-stream','application/pdf','image/png','image/jpeg','image/jpg','image/webp'):
+                raise Rejected(415,'Use a JPG, PNG, WebP or PDF file.')
+        except Rejected as e:return self.reply(e.status,{'error':str(e)})
+        if not SLOTS.acquire(blocking=False):return self.reply(503,{'error':'Reader is busy. Please retry in one minute.'})
+        try:
+            if not LIMITER.allow(client_key(self.client_address[0],self.headers,HOSTED)):
+                return self.reply(429,{'error':'Scan limit reached. Try again in ten minutes.'})
+            data=read_body(self,n)
+            self.connection.settimeout(10)
+            CLOCK.deadline=time.monotonic()+READER_SECONDS
+            result=recognize(data,ctype);self.reply(200,result)
+        except Rejected as e:self.reply(e.status,{'error':str(e)})
         except subprocess.TimeoutExpired:self.reply(504,{'error':'Recognition took too long. Try one clear page or a digital PDF.'})
-        except (ValueError,OSError) as e:self.reply(422,{'error':str(e)})
+        except (ValueError,OSError) as e:self.reply(422,{'error':str(e) if isinstance(e,ValueError) else 'Document could not be processed.'})
         except Exception:self.reply(500,{'error':'Document could not be processed.'})
-        finally:SLOTS.release()
+        finally:
+            if hasattr(CLOCK,'deadline'):del CLOCK.deadline
+            SLOTS.release()
+
+class BoundedHTTPServer(ThreadingHTTPServer):
+    daemon_threads=True
+    request_queue_size=32
+    slots=threading.BoundedSemaphore(16)
+    def process_request(self,request,address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(.2)
+                request.sendall(b'HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\nRetry-After: 60\r\n\r\n')
+            except OSError:pass
+            self.shutdown_request(request);return
+        try:super().process_request(request,address)
+        except BaseException:self.slots.release();raise
+    def process_request_thread(self,request,address):
+        try:super().process_request_thread(request,address)
+        finally:self.slots.release()
 
 if __name__=='__main__':
-    ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),Handler).serve_forever()
+    BoundedHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),Handler).serve_forever()

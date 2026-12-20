@@ -1,0 +1,85 @@
+"""Offline release checks. Generated cases are not a real-match benchmark."""
+import unittest, tempfile, io, re, json, random
+from pathlib import Path
+from email.message import Message
+from reader_guard import *
+from reader_formats import normalize_document, fiba_page
+from reader_grid import quality
+
+def fixture(seed):
+    rnd=random.Random(seed)
+    n=5+seed%5
+    def side(name):
+        players=[]
+        totals=[0]*8
+        for i in range(n):
+            sec=12000//n+(1 if i<12000%n else 0)
+            m2=rnd.randrange(5); a2=m2+rnd.randrange(5)
+            m3=rnd.randrange(4); a3=m3+rnd.randrange(5)
+            mf=rnd.randrange(4); af=mf+rnd.randrange(4)
+            nums=[m2+m3,a2+a3,m2,a2,m3,a3,mf,af]
+            totals=[x+y for x,y in zip(totals,nums)]
+            shots=' '.join(f'{a}/{b} {100*a/b if b else 0:.1f}' for a,b in zip(nums[::2],nums[1::2]))
+            pts=2*m2+3*m3+mf
+            players.append(f'{i} Player {name} {i} {sec//60}:{sec%60:02d} {shots} 0 0 0 0 0 0 0 0 0 0 {pts}')
+        shots=' '.join(f'{a}/{b} {100*a/b if b else 0:.1f}' for a,b in zip(totals[::2],totals[1::2]))
+        pts=2*totals[2]+3*totals[4]+totals[6]
+        return pts,'\n'.join(players+[f'Totals 200:00 {shots} 0 0 0 0 0 0 0 0 0 0 {pts}'])
+    a,x=side('A');b,y=side('B')
+    return f'FIBA Box Score\nTeam A {a} - {b} Team B\n{x}\n{y}',[a,b],n
+
+class ReleaseChecks(unittest.TestCase):
+    def test_formats_50_generated(self):
+        for i in range(50):
+            with self.subTest(case=i):
+                text,scores,n=fixture(i)
+                model=fiba_page(text)
+                self.assertIsNotNone(model)
+                self.assertEqual([t['score'] for t in model['teams']],scores)
+                self.assertEqual([len(t['players']) for t in model['teams']],[n,n])
+                self.assertTrue(all(p['val'] is None for t in model['teams'] for p in t['players']))
+                self.assertTrue(normalize_document(text).startswith('JSP_GAME44 '))
+    def test_partial_and_multiple(self):
+        self.assertTrue(normalize_document('TC2P\nTotales 50:00 10\nTotales 50:00 12').startswith('JSP_WARNING44 PARTIAL'))
+        page='TC2P\nTotales 200:00 10\nTotales 200:00 12'
+        self.assertTrue(normalize_document(page+'\f'+page).startswith('JSP_WARNING44 MULTIPLE'))
+        self.assertEqual(normalize_document(page+'\fTC2P\nTotales 50:00 4\nTotales 50:00 5'),page)
+    def test_invalid_fiba(self):
+        txt,_,_=fixture(0)
+        self.assertIsNone(fiba_page(txt.replace('200:00','50:00')))
+        self.assertTrue(normalize_document('FIBA Box Score\nbad').startswith('JSP_WARNING44 FIBA_UNVERIFIED'))
+    def test_mime(self):
+        self.assertEqual(validate_file(b'%PDF-1.7','application/pdf'),'pdf')
+        with self.assertRaises(Rejected):validate_file(b'not pdf','application/pdf')
+        with self.assertRaises(Rejected):validate_file(b'%PDF-1.7','image/png')
+    def test_content_length(self):
+        h=Message();h['Content-Length']='100';self.assertEqual(read_length(h),100)
+        h['Content-Length']='100'
+        with self.assertRaises(Rejected):read_length(h)
+        h=Message();h['Content-Length']=str(MAX_BYTES+1)
+        with self.assertRaises(Rejected):read_length(h)
+        h=Message();h['Content-Length']='100';h['Transfer-Encoding']='chunked'
+        with self.assertRaises(Rejected):read_length(h)
+    def test_limiter(self):
+        clock=[1.]
+        l=Limiter(per=2,global_limit=3,window=10,clock=lambda:clock[0])
+        self.assertTrue(l.allow('a'));self.assertTrue(l.allow('a'));self.assertFalse(l.allow('a'))
+        self.assertTrue(l.allow('b'));self.assertFalse(l.allow('c'))
+        clock[0]=12;self.assertTrue(l.allow('a'))
+    def test_proxy_header(self):
+        self.assertEqual(client_key('127.0.0.1',{'X-Forwarded-For':'1.2.3.4'},False),'127.0.0.1')
+        self.assertEqual(client_key('10.0.0.1',{'CF-Connecting-IP':'8.8.8.8'},True),'8.8.8.8')
+        self.assertEqual(client_key('8.8.4.4',{'CF-Connecting-IP':'1.2.3.4'},True),'8.8.4.4')
+    def test_image(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            raw=io.BytesIO();Image.new('RGB',(800,600),'white').save(raw,format='PNG')
+            p=Path(d)/'safe.png';prepare_image(raw.getvalue(),p)
+            with Image.open(p) as im:self.assertEqual(im.size,(800,600))
+            raw=io.BytesIO();Image.new('1',(10001,100),'white').save(raw,format='PNG')
+            with self.assertRaises(Rejected):prepare_image(raw.getvalue(),p)
+    def test_ocr_quality(self):
+        self.assertGreater(quality('JSP_PARTIAL {}')[0],0)
+        self.assertGreater(quality('bad')[0],0)
+
+if __name__=='__main__':unittest.main(verbosity=2)

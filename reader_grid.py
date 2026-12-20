@@ -107,6 +107,45 @@ def _grid_text(im, folder, run, variant=0):
                 x,y,ww,hh,area=comps[0]
                 if ww>=2 and ww>=1.6*hh and x+ww<=comps[1][0]+1 and .25*a.shape[0]<=y<=.8*a.shape[0]:
                     if c[j].isdigit():c[j]='-'+c[j]
+    # Re-read the affected shooting column when player and team totals disagree.
+    team_rows=[]
+    for i,c in enumerate(cells):
+        if not re.fullmatch(minute,c[1]):continue
+        if int(c[1].split(':')[0])<200:
+            if c[0].isdigit() and re.search(r'[A-Za-z]{2}',labels[i]):team_rows.append(i)
+            continue
+        group=team_rows+[i];team_rows=[]
+        if len(group)<3:continue
+        for j in (3,4,5):
+            old=[cells[r][j] for r in group]
+            if not all(re.fullmatch(shot,v) for v in old):continue
+            pairs=[tuple(map(int,v.split('/'))) for v in old]
+            if all(sum(v[k] for v in pairs[:-1])==pairs[-1][k] for k in (0,1)):continue
+            hh,ww=88,340
+            canvas=np.full((hh*len(group),ww),255,np.uint8)
+            k=cols[j]
+            for pos,r in enumerate(group):
+                y1,y2=rows[r];a=im[y1+2:y2-1,xs[k]+2:xs[k+1]-1]
+                if a.size==0:continue
+                yy,xx=np.where(a<180)
+                if not len(xx):continue
+                a=a[max(0,yy.min()-1):yy.max()+2,max(0,xx.min()-1):xx.max()+2]
+                scale=min(6,(hh-18)/a.shape[0],(ww-40)/a.shape[1]);a=cv2.resize(a,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
+                ah,aw=a.shape;y=pos*hh+(hh-ah)//2;x=(ww-aw)//2
+                canvas[y:y+ah,x:x+aw]=a
+            reread=['']*len(group)
+            try:
+                for d in read_mosaic(canvas,'shot_recheck.png','0123456789/'):
+                    v=d.get('text','').strip()
+                    if not v:continue
+                    pos=int((int(d['top'])+int(d['height'])/2)//hh)
+                    if 0<=pos<len(group):reread[pos]+=v
+            except (ValueError,OSError,subprocess.TimeoutExpired):continue
+            proposed=[v if re.fullmatch(shot,v) else old[n] for n,v in enumerate(reread)]
+            pp=[tuple(map(int,v.split('/'))) for v in proposed]
+            if not all(sum(v[k] for v in pp[:-1])==pp[-1][k] for k in (0,1)):continue
+            if not all(shot_ok(cells[r][2:j]+[v]+cells[r][j+1:6]) for r,v in zip(group,proposed)):continue
+            for r,v in zip(group,proposed):cells[r][j]=v
     p=folder/'header.png'
     cv2.imwrite(str(p),cv2.resize(im[:ys[0]],None,fx=2,fy=2,interpolation=cv2.INTER_CUBIC))
     head=run(['tesseract',str(p),'stdout','-l','eng','--psm','6'],20)

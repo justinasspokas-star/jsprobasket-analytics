@@ -82,4 +82,29 @@ class ReleaseChecks(unittest.TestCase):
         self.assertGreater(quality('JSP_PARTIAL {}')[0],0)
         self.assertGreater(quality('bad')[0],0)
 
+    def test_shell_compression(self):
+        import gzip
+        from server import accepts_gzip,compressed_shell
+        shell=b'<html>'+b'box score '*1000+b'</html>'
+        self.assertTrue(accepts_gzip('br, gzip, deflate'))
+        self.assertFalse(accepts_gzip('br, gzip;q=0'))
+        self.assertFalse(accepts_gzip('br'))
+        packed=compressed_shell(shell)
+        self.assertEqual(gzip.decompress(packed),shell)
+        self.assertLess(len(packed),len(shell))
+
+    def test_ocr_candidate_selection(self):
+        from server import ocr_candidate_rank
+        good,_,_=fixture(4)
+        self.assertEqual(ocr_candidate_rank(good)[0],3)
+        self.assertLess(ocr_candidate_rank('FIBA Box Score\nbad')[0],3)
+        self.assertEqual(ocr_candidate_rank('TC2P\nTotales 50:00 10\nTotales 50:00 12')[0],0)
+        rows=[]
+        for t in range(2):
+            for i in range(5):rows.append(f'{i} Player {i} 40:00 2 1/2 50 0/0 0 0/0 0 0 0 0 0 0 0 0 0 0 0 0 0')
+            rows.append('Totales 200:00 10 5/10 50 0/0 0 0/0 0 0 0 0 0 0 0 0 0 0 0 0 0')
+        text='\n'.join(rows)
+        self.assertEqual(ocr_candidate_rank(text),(3,10,0))
+        self.assertLess(ocr_candidate_rank(text.replace('200:00 10 5/10','200:00 12 6/10',1))[0],3)
+
 if __name__=='__main__':unittest.main(verbosity=2)

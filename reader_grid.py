@@ -5,8 +5,10 @@ import numpy as np
 
 def _grid_text(im, folder, run, variant=0):
     h,w=im.shape
-    if w<650 or h<250:return None
-    bw=cv2.threshold(im,150,255,cv2.THRESH_BINARY_INV)[1]
+    if w<500 or h<220:return None
+    if w<850:
+        scale=850/w;im=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC);h,w=im.shape
+    bw=cv2.threshold(im,150,255,cv2.THRESH_BINARY_INV)[1] if variant==0 else cv2.adaptiveThreshold(im,255,cv2.ADAPTIVE_THRESH_GAUSSIAN_C,cv2.THRESH_BINARY_INV,31,11)
     ho=cv2.morphologyEx(bw,cv2.MORPH_OPEN,np.ones((1,max(40,w//15)),np.uint8))
     ve=cv2.morphologyEx(bw,cv2.MORPH_OPEN,np.ones((max(25,h//32),1),np.uint8))
     def groups(a):return [int(np.mean(g)) for g in np.split(a,np.where(np.diff(a)>1)[0]+1) if len(g)]
@@ -178,23 +180,33 @@ def _grid_text(im, folder, run, variant=0):
 
 def quality(text):
     if not text:return (999999,0)
-    rows=[]; errors=0; count=0; teams=0
+    rows=[]; errors=0; count=0; teams=0; partial=0
     for line in text.splitlines():
-        m=re.match(r'^(.*) (\d{1,3}):(\d{2}) (\d+) (\d+)/(\d+) [\d.]+ (\d+)/(\d+) [\d.]+ (\d+)/(\d+) [\d.]+ (.*)$',line)
+        if line.startswith('JSP_PARTIAL '):partial+=1;continue
+        m=re.match(r'^(.*) (\d{1,3}):([0-5]\d) (\d+) (\d+)/(\d+) [\d.]+ (\d+)/(\d+) [\d.]+ (\d+)/(\d+) [\d.]+ (.*)$',line)
         if not m:continue
         values=[int(m[2])*60+int(m[3]),*map(int,m.groups()[3:10])]
+        pts,m2,a2,m3,a3,mf,af=values[1:]
+        if not (m2<=a2 and m3<=a3 and mf<=af and pts==2*m2+3*m3+mf):errors+=20
+        tail=m[11].split()
+        if len(tail)!=12 or not all(re.fullmatch(r'-?\d+',x) for x in tail):errors+=5
+        elif int(tail[0])+int(tail[1])!=int(tail[2]):errors+=5
         if m[1]=='Totales':
-            teams+=1;errors+=sum(abs(sum(row[k] for row in rows)-v) for k,v in enumerate(values));rows=[]
+            teams+=1
+            if len(rows)<3:errors+=100
+            errors+=max(0,abs(sum(row[0] for row in rows)-values[0])-15)//5
+            errors+=sum(abs(sum(row[k] for row in rows)-v) for k,v in enumerate(values[1:],1))
+            rows=[]
         else:
             count+=1;rows.append(values)
-            tail=m[11].split()
-            if len(tail)!=12:errors+=5
-            elif int(tail[0])+int(tail[1])!=int(tail[2]):errors+=5
+    errors+=10*partial+20*len(rows)
     return (errors+10000*abs(2-teams),-count)
 
 def grid_text(im,folder,run):
-    first=_grid_text(im,folder,run)
-    if first is None or quality(first)[0]==0:return first
+    first=None
+    try:first=_grid_text(im,folder,run)
+    except (ValueError,OSError,cv2.error,subprocess.TimeoutExpired):pass
+    if first is not None and quality(first)[0]==0:return first
     try:second=_grid_text(im,folder,run,1)
     except (ValueError,OSError,cv2.error,subprocess.TimeoutExpired):return first
     return second if quality(second)<quality(first) else first

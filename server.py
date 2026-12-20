@@ -1,5 +1,6 @@
 """Same-origin reader for JSProBasket. Uploaded documents are temporary only."""
-import os, json, re, subprocess, tempfile, threading, time
+import os, json, re, subprocess, tempfile, threading, time, gzip
+from functools import lru_cache
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -23,6 +24,47 @@ def run(args, timeout=40):
     if p.returncode: raise ValueError('Document reader could not process this file. Check its format and try again.')
     return p.stdout.decode('utf-8','replace')
 
+@lru_cache(maxsize=3)
+def compressed_shell(data):
+    return gzip.compress(data, compresslevel=5, mtime=0)
+
+def accepts_gzip(header):
+    for part in header.lower().split(','):
+        name,*params=part.strip().split(';')
+        if name.strip()!='gzip':continue
+        quality=1.0
+        for p in params:
+            if p.strip().startswith('q='):
+                try:quality=float(p.strip()[2:])
+                except ValueError:quality=0
+        return quality>0
+    return False
+
+def ocr_candidate_rank(text):
+    """Prefer whole, internally reconciled candidates; never merge guesses across reads."""
+    normalized=normalize_document(text)
+    if normalized.startswith('JSP_GAME44 '):
+        try:
+            model=json.loads(normalized.split('\n',1)[0][11:])
+            return (3,sum(len(t['players']) for t in model['teams']),0)
+        except (ValueError,KeyError,TypeError):return (0,0,0)
+    if normalized.startswith('JSP_WARNING44 '):return (0,0,0)
+    pattern=re.compile(r'^\s*(.*?)\s+(\d{1,3}:[0-5]\d)\s+(\d+)\s+(\d+)\s*/\s*(\d+)\s+[\d.,]+%?\s+(\d+)\s*/\s*(\d+)\s+[\d.,]+%?\s+(\d+)\s*/\s*(\d+)\s+[\d.,]+%?',re.M)
+    valid=0;bad=0;totals=[];partial=[];groups=[]
+    for m in pattern.finditer(normalized):
+        label=m[1].strip()
+        pts,m2,a2,m3,a3,mf,af=map(int,m.groups()[2:])
+        if m2>a2 or m3>a3 or mf>af or pts!=2*m2+3*m3+mf:bad+=1;continue
+        if re.search(r'\btotal(?:es|s)?\b',label,re.I):
+            if int(m[2].split(':')[0])>=200:
+                totals.append((pts,m2,a2,m3,a3,mf,af));groups.append(partial);partial=[]
+        elif re.match(r'^\d+\s',label):
+            valid+=1;partial.append((pts,m2,a2,m3,a3,mf,af))
+    if len(totals)==2 and len(groups)==2 and not partial and all(len(g)>=5 for g in groups):
+        matched=all(tuple(map(sum,zip(*g)))==t for g,t in zip(groups,totals))
+        return (3 if matched and not bad else 2,valid,-bad)
+    return (1 if valid else 0,valid,-bad)
+
 def photo_ocr(path):
     # Remove printed table borders only when long horizontal AND vertical rules exist.
     # Keeps original file unmodified; no guessing or filling missing cells.
@@ -42,10 +84,13 @@ def photo_ocr(path):
         left=65-(time.monotonic()-started)
         if left<=0:raise subprocess.TimeoutExpired(args,65)
         return run(args,max(1,min(timeout,left)))
+    grid_candidate=None
     try:
         from reader_grid import grid_text
         text=grid_text(im,path.parent,grid_run)
-        if text:return text
+        if text:
+            if ocr_candidate_rank(text)[0]>=3:return text
+            grid_candidate=text
     except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
         pass
     bw=cv2.threshold(im,0,255,cv2.THRESH_BINARY_INV|cv2.THRESH_OTSU)[1]
@@ -54,7 +99,19 @@ def photo_ocr(path):
     if cv2.countNonZero(horiz)>w*4 and cv2.countNonZero(vert)>h:
         bw=cv2.bitwise_and(bw,cv2.bitwise_not(cv2.bitwise_or(horiz,vert)))
         cleaned=path.parent/(path.stem+'-clean.png');cv2.imwrite(str(cleaned),cv2.bitwise_not(bw));path=cleaned
-    return run(['tesseract',str(path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],max(15,min(70,100-int(time.monotonic()-started))))
+    candidates=[grid_candidate] if grid_candidate else []
+    try:
+        candidates.append(run(['tesseract',str(path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],max(8,min(24,70-int(time.monotonic()-started)))))
+    except (subprocess.TimeoutExpired,ValueError):
+        if not candidates:raise
+    best=max(candidates,key=ocr_candidate_rank)
+    left=getattr(CLOCK,'deadline',time.monotonic()+15)-time.monotonic()
+    if ocr_candidate_rank(best)[0]<3 and left>15:
+        try:
+            alternate=run(['tesseract',str(normalized),'stdout','-l','eng','--psm','4','-c','preserve_interword_spaces=1'],min(18,left-2))
+            if ocr_candidate_rank(alternate)>ocr_candidate_rank(best):best=alternate
+        except (subprocess.TimeoutExpired,ValueError):pass
+    return best
 
 def recognize(data,ctype):
     with tempfile.TemporaryDirectory(prefix='jsp-') as td:
@@ -68,7 +125,7 @@ def recognize(data,ctype):
             if pages<1 or pages>10: raise ValueError('PDF contains more than 10 pages. Upload the pages for one match only.')
             full=run(['pdftotext','-layout',str(path),'-'],12)
             texts=full.split('\f')[:pages];texts+=['']*(pages-len(texts))
-            scanned=[i for i,t in enumerate(texts,1) if len(re.findall(r'\w+',t))<15]
+            scanned=[i for i,t in enumerate(texts,1) if len(re.findall(r'\w+',t))<15 or (len(re.findall(r'\w+',t))<90 and re.search(r'\b(?:box\s*score|estad[ií]sticas\s+del\s+partido|game\s+statistics)\b',t,re.I) and not re.search(r'\b\d{1,3}:[0-5]\d\b',t))]
             # Blank pages can appear after a digitally generated box score. Never OCR them.
             used_ocr=0
             for i in scanned:
@@ -93,20 +150,25 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,format,*args): pass # no filenames/content or IPs logged
     def reply(self,status,data,ctype='application/json'):
         if isinstance(data,dict): data=json.dumps(data,ensure_ascii=False).encode()
-        self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','strict-origin-when-cross-origin');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Connection','close');self.close_connection=True
+        compressed=status==200 and ctype.startswith('text/html') and accepts_gzip(self.headers.get('Accept-Encoding',''))
+        if compressed:data=compressed_shell(data)
+        self.send_response(status)
+        if ctype.startswith('text/html'):self.send_header('Vary','Accept-Encoding')
+        if compressed:self.send_header('Content-Encoding','gzip')
+        self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','strict-origin-when-cross-origin');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Connection','close');self.close_connection=True
         if status in (429,503):self.send_header('Retry-After','60' if status==503 else '600')
         self.send_header('Cache-Control','no-store' if ctype=='application/json' else 'no-cache');self.end_headers()
         try:self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'44.0','max_upload_mb':20})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'48.0','max_upload_mb':20})
         routes={'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()
         if name=='index.html':
             data=data.replace(b'window.JSP_NATIVE_READER = false;',b'window.JSP_NATIVE_READER = true;',1)
-            data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V44.0')
+            data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V48.0')
             data=data.replace(b'Processed in your browser',b'Processed by the hosted reader').replace(b'Procesado en tu navegador',b'Procesado por el lector alojado')
             patch="<script>\n(function(){\nconst priorParse=parse;\nparse=function(text){\nconst partial=[],clean=String(text).split('\\n').filter(line=>{\nif(!line.startsWith('JSP_PARTIAL '))return true;\ntry{partial.push(JSON.parse(line.slice(12)))}catch(e){}return false\n}).join('\\n');\nconst m=priorParse(clean);\nfor(const p of partial){\nconst t=m.teams[p.team];\nif(!t||!p.name||t.players.some(x=>(p.number!=null&&x.number===p.number)||x.name===p.name))continue;\ndelete p.team;t.players.push(p);\nm.warnings.push(fast18('Incomplete OCR row — review: ','Fila OCR incompleta — revisar: ')+p.name)\n}\nreturn m;\n};\nconst priorIssues=rowIssues11;\nrowIssues11=function(p){\nconst out=priorIssues(p);\nfor(const k of ['m2','a2','m3','a3','mf','af','oreb','dreb','reb'])if(p[k]==null)out.push(k);\nif(['oreb','dreb','reb'].every(k=>Number.isFinite(p[k]))&&p.oreb+p.dreb!==p.reb)out.push('oreb','dreb','reb');\nreturn [...new Set(out)];\n};\nconst priorChecks23=refreshChecks;\nrefreshChecks=function(){\npriorChecks23();\nfor(const t of state.teams){\nfor(const [k,label] of [['m2','2PM'],['a2','2PA'],['m3','3PM'],['a3','3PA'],['mf','FTM'],['af','FTA']]){\nif(!Number.isFinite(t.total[k])||!t.players.length||!t.players.every(p=>Number.isFinite(p[k])))continue;\nconst sum=t.players.reduce((n,p)=>n+p[k],0);\nif(sum===t.total[k])continue;\nconst message=fast18('Player sum: ','Suma de jugadores: ')+sum+' · '+fast18('Printed team total: ','Total del acta: ')+t.total[k]+' · '+fast18('Review this shooting column against the source.','Comprueba esta columna de tiros con el original.');\n$('warnings').insertAdjacentHTML('beforeend','<div class=\"notice\"><strong>'+esc(t.name)+' · '+label+'</strong><p>'+esc(message)+'</p></div>');\n}\n}\n};\n\n})();\n</script>".encode('utf-8')
             # Insert only before the actual closing body, not HTML in a JS string.

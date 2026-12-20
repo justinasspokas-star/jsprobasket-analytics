@@ -1,0 +1,9 @@
+JSPROBASKET V19 — RELIABLE SCAN
+
+1) HTML estático: se puede abrir index.html o alojar la carpeta en HTTPS. Usa PDF.js/Tesseract.js desde CDN. Si el navegador bloquea los lectores externos, muestra un error claro, reintento y alternativa de pegar texto. No simula resultados.
+
+2) RECOMENDADO PARA OCR FIABLE: desplegar esta carpeta como servicio Docker (por ejemplo Render), no como sitio estático. Dockerfile incluye Poppler, Tesseract y OpenCV. server.py sirve la app y /api/recognize desde el mismo dominio. Los PDF digitales se leen sin OCR, y fotos/PDF escaneados se procesan con Tesseract nativo. No necesita CDN en este modo. Los documentos se envían al servidor para procesarlos, se guardan temporalmente y se eliminan al terminar. No registra nombres, documentos ni estadísticas. Antes de publicar comercialmente, añadir autenticación, límites por usuario, aviso de privacidad y protección del servicio.
+
+Prueba local si tienes Python, OpenCV, Poppler y Tesseract con eng+spa: python3 server.py; abre http://localhost:8000. Alternativa: docker build -t jsprobasket-v19 . ; docker run --rm -p 8000:8000 jsprobasket-v19
+
+La precisión de fotos depende del encuadre, formato y calidad. Validar resultados con el original. FEB y CSV/TSV son los formatos más probados. Hasta 10 páginas digitales y 2 escaneadas por archivo. El modo alojado no está publicado todavía.

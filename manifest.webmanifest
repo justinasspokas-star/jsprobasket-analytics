@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "JSProBasket Visual Box Score",
+  "short_name": "JSProBasket",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101c30",
+  "theme_color": "#101c30",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "lang": "en"
+}

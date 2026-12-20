@@ -158,6 +158,10 @@ body.dark #result .edition27 button:not(.selected):hover{background:#243a55}
 #result .reportactions #edit svg{width:18px;height:18px;flex-shrink:0}
 #result .reportactions #downloadFullPDF{border-radius:11px;min-height:40px}
 @media(max-width:620px){#result .edition27{gap:4px;padding:4px}#result .edition27 button{gap:6px;min-height:61px;padding:7px 5px}#result .edition27 .editionart27{flex-basis:34px;height:37px;border-radius:8px}#result .edition27 .editionart27 svg{width:33px;height:33px}#result .edition27 .editioncopy27{font-size:11px}#result .reportactions #edit{min-height:38px}}
+</style><style id="jsp-report-studio31">
+.reportstudio31{width:min(520px,calc(100vw - 24px));max-height:90dvh;overflow-y:auto;padding:20px;box-sizing:border-box}
+.rshead31{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.rshead31 h2{margin:4px 0 14px}.reportstudio31 .rshead31 button{width:auto;margin:0;padding:4px 12px;font-size:23px}
+.rschoices31{display:grid;gap:7px}.rschoice31{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid var(--v12border);border-radius:11px;background:var(--v12soft);cursor:pointer}.rschoice31:has(input:checked){border-color:#b58d37;box-shadow:0 0 0 1px #b58d37}.rschoice31 input{width:17px;height:17px;flex-shrink:0;accent-color:#b58d37}.rschoice31 span{display:grid;gap:3px;flex:1;min-width:0}.rschoice31 b{font-size:13px}.rschoice31 small{font-size:11px;color:var(--muted);font-weight:400}.rschoice31 i{font-style:normal;font-size:10px;font-weight:800;color:var(--v12text)}.reportstudio31 label.field{margin-top:12px}.reportstudio31 label[hidden],.reportstudio31 [hidden]{display:none!important}.reportstudio31 select{width:100%;margin-top:4px}.reportstudio31 .notice{font-size:12px}
 </style></head><body><header class="top"><div class="nav"><div class="brand"><div class="logo" aria-hidden="true"><i class="ball-lines"></i><i class="lens-handle"></i></div><div>JSProBasket<div class="tag">Visual Box Score</div></div></div><div class="navtools"><select id="langToggle" aria-label="Language / idioma"><option value="en">EN</option><option value="es">ES</option></select><button id="themeToggle" aria-label="Cambiar modo claro u oscuro">◐</button><button id="new" class="ghost small" hidden>+ Nuevo partido</button></div></div></header><main class="wrap">
 <section id="start"><div class="hero"><div class="brand-showcase"><div class="logo" aria-hidden="true"><i class="ball-lines"></i><i class="lens-handle"></i></div><div><strong>JSProBasket</strong><span>Visual Box Score</span></div></div><div class="tag">ESTADÍSTICAS DE BALONCESTO, SIMPLIFICADAS</div><h1>Tu partido.<br>Mucho más claro.</h1><p>Haz una foto de las estadísticas o sube un PDF. Convierte el acta en un resumen fácil de leer, sin hojas de cálculo.</p><div class="hero-note"><span class="dot"></span> Escanea · entiende · comparte</div><div class="upload" id="drop"><div class="camera brandcam"><span class="cam-ball"></span><span class="cam-lens"></span></div><strong>Sube tu box score</strong><span class="muted mini">Foto JPG/PNG o PDF de estadísticas</span><div class="actions"><button class="primary" id="camera">Hacer foto</button><button class="secondary" id="upload">Elegir archivo</button></div><button id="demo" class="linklike">Ver ejemplo real →</button><input id="camfile" type="file" accept="image/*" capture="environment" hidden><input id="file" type="file" accept="image/*,.pdf,application/pdf" hidden></div><div class="steps"><span><b>1.</b> Foto</span><span><b>2.</b> Revisar</span><span><b>3.</b> Ver resumen</span></div><div id="scanPreview" hidden></div><div id="scanFailure19" class="scan-error19" hidden></div><div id="status" class="status" hidden><strong id="statusText"></strong><div class="progress"><span id="progress"></span></div><div id="statusNote" class="mini muted"></div></div></div></section>
 <section id="review" class="review" hidden><div class="head"><div><div class="tag">PASO 2 DE 3</div><h2>Confirma los datos</h2><div class="muted small">Revisa el resultado y corrige lo que no se haya leído bien.</div></div><button class="primary" id="confirm">Ver resumen →</button></div><div id="warnings"></div><div class="card"><div class="reviewgrid" id="reviewTeams"></div><div class="field"><label>Parciales por cuarto (ej. 29-17, 26-19, 24-19, 21-27)</label><input id="quarters"></div><div class="field"><label>Fecha / competición (opcional)</label><input id="meta"></div></div><div id="reviewPlayers"></div><details class="card"><summary>Texto reconocido y archivo original</summary><div id="sourcePreview"></div><textarea id="rawText" placeholder="Texto del acta"></textarea><button class="secondary" id="reparse">Volver a interpretar texto</button></details><button class="primary" id="confirmBottom" style="width:100%">Ver resumen del partido →</button></section>
@@ -297,7 +301,7 @@ $('langToggle').onchange=()=>{uiLang=$('langToggle').value;try{localStorage.setI
 if(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'){if('serviceWorker' in navigator && document.querySelector('link[rel=manifest]'))navigator.serviceWorker.register('./sw.js').catch(()=>{});}
 
 // V8: complete, self-contained PDF export. No external PDF service or library.
-function makeBoxScorePDF(mode=edition){
+function makeBoxScorePDF(mode=edition, options=null){
   const pro=mode==='pro', L=(en,es)=>tr(es,en), [a,b]=state.teams, P=allPlayers(), adv=P.map(playerAdv);
   const W=595.28,H=841.89,M=38,R=W-M, CW=W-2*M, navy='#14243c',gold='#d6a53c',blue='#4c81bf',ink='#17283f',mut='#63748a',light='#e8eef5',white='#ffffff';
   let pages=[],cmd=[],y=0; const meas=document.createElement('canvas').getContext('2d');
@@ -318,6 +322,95 @@ function makeBoxScorePDF(mode=edition){
   function legend(){text(short(a.name),M,y,10,'#946b14',true);text(short(b.name),R,y,10,blue,true,'right');y+=20}
   function chart(series,labels,colors,title){if(!series.some(s=>s.some(Number.isFinite)))return;heading(title);ensure(138);let X=i=>M+32+(CW-49)*(labels.length===1?.5:i/Math.max(1,labels.length-1)),vs=series.flat().filter(Number.isFinite),min=Math.min(0,...vs),max=Math.max(1,...vs),Y=v=>y+100-(v-min)/(max-min)*87;for(let i=0;i<4;i++){let v=min+(max-min)*i/3;line(M+28,Y(v),R,Y(v));text(fmt(v),M+23,Y(v)-5,8,mut,false,'right')}series.forEach((s,j)=>s.forEach((v,i)=>{if(!Number.isFinite(v))return;if(i&&Number.isFinite(s[i-1]))line(X(i-1),Y(s[i-1]),X(i),Y(v),colors[j],1.6);circle(X(i),Y(v),2.6,colors[j])}));labels.forEach((v,i)=>{if(labels.length<=10||i===0||i===labels.length-1)text(v,X(i),y+105,8,mut,false,'center')});y+=126}
   const pair=(p,m,k)=>p[m]==null||p[k]==null?'-':`${p[m]}/${p[k]}`;
+
+  function compactReport31(o){
+    const type=o.template, darkPdf=o.theme==='dark', print=o.theme==='print';
+    const bg=darkPdf?'#101d30':white, fg=darkPdf?'#eef4fc':ink, dim=darkPdf?'#b9c9df':mut, panel=darkPdf?'#20334b':'#eef3f8', edge=darkPdf?'#405574':'#dce4ed', accent=print?'#526276':darkPdf?'#f2ca75':gold, away=print?'#8a98a6':darkPdf?'#91bffa':blue, head=print?'#e4e9ef':navy, headText=print?ink:white;
+    const m=28,r=W-m,cw=r-m, bottom=H-62;
+    const known=n=>Number.isFinite(n), v=(n,d=0)=>known(n)?fmt(n,d):'-';
+    function fitted(t,x,top,max,z=9,bold=false,color=fg,align='left'){
+      t=clean(t);while(z>6.5&&width(t,z,bold)>max)z-=.25;
+      if(width(t,z,bold)>max){while(t.length>1&&width(t+'...',z,bold)>max)t=t.slice(0,-1);t+='...'}
+      text(t,x,top,z,color,bold,align);
+    }
+    function title(t,top){text(t,m,top,12,fg,true);line(m,top+17,r,top+17,accent,.9);return top+24}
+    function pairBar(label,n1,n2,x,top,w,percent=false){
+      text(label,x,top,8,fg,true);const d=percent?1:0,unit=percent?'%':'';
+      text(v(n1,d)+(known(n1)?unit:''),x,top+12,8,fg,true);text(v(n2,d)+(known(n2)?unit:''),x+w,top+12,8,fg,true,'right');
+      const max=percent?Math.max(100,n1||0,n2||0):Math.max(1,n1||0,n2||0), half=(w-6)/2;
+      rect(x,top+24,half,4,panel);rect(x+half+6,top+24,half,4,panel);
+      if(known(n1))rect(x+half-half*Math.max(0,n1)/max,top+24,half*Math.max(0,n1)/max,4,accent);
+      if(known(n2))rect(x+half+6,top+24,half*Math.max(0,n2)/max,4,away);
+    }
+    function gridTable(tops,rows,weights,top,rowH){
+      const ws=weights.map(n=>n*cw/weights.reduce((a,b)=>a+b,0));
+      rect(m,top,cw,rowH,head);let x=m;
+      tops.forEach((n,i)=>{fitted(n,i===0?x+4:x+ws[i]/2,top+2.5,ws[i]-5,7.6,true,headText,i===0?'left':'center');x+=ws[i]});
+      top+=rowH;
+      rows.forEach((row,j)=>{if(j%2===0)rect(m,top,cw,rowH,panel);let x=m;row.forEach((n,i)=>{fitted(n,i===0?x+4:x+ws[i]/2,top+2,ws[i]-6,Math.min(8.5,rowH-4),i===0,fg,i===0?'left':'center');x+=ws[i]});top+=rowH});
+      return top;
+    }
+    const label=type==='box'?L('COMPACT BOX SCORE','ACTA COMPACTA'):type==='coach'?L('COACH ANALYTICS','ANALISIS DEL ENTRENADOR'):type==='player'?L('PLAYER REPORT','INFORME INDIVIDUAL'):L('MATCH SNAPSHOT','RESUMEN VISUAL');
+    rect(0,0,W,H,bg);rect(0,0,W,55,head);cmd.push('q 32 0 0 32 '+f(m)+' '+f(H-43)+' cm /Brand Do Q');
+    text('JSPROBASKET',m+40,11,15,headText,true);text('VISUAL BOX SCORE / '+mode.toUpperCase(),m+40,32,8,print?mut:'#b9c9df',true);fitted(label,r,22,190,10,true,headText,'right');
+    fitted(state.meta||L('Basketball game','Partido de baloncesto'),m,62,cw,8,false,dim);
+    rect(m,76,cw,58,head);
+    const ca=m+cw/4,cb=m+3*cw/4;
+    fitted(a.name,ca,83,cw/2-20,10,true,headText,'center');fitted(b.name,cb,83,cw/2-20,10,true,headText,'center');
+    text(v(a.score),ca,96,26,print?ink:'#f3ce79',true,'center');text(v(b.score),cb,96,26,print?ink:'#91bffa',true,'center');text(':',W/2,101,20,headText,true,'center');
+    let t=143;
+    if(state.quarters.length){
+      if(state.quarters.length>10)throw Error(L('Too many periods for one page. Choose Full Report.','Demasiados periodos para una hoja. Elige el informe completo.'));
+      let qw=cw/state.quarters.length;
+      state.quarters.forEach((q,i)=>{let x=m+i*qw;rect(x,t,qw-3,26,panel);text(i<4?'Q'+(i+1):'OT'+(i-3),x+(qw-3)/2,t+3,7,dim,true,'center');fitted(q.map(n=>v(n)).join(' - '),x+(qw-3)/2,t+12,qw-8,10,true,fg,'center')});t+=35;
+    }
+    const da=derived(a),db=derived(b),orb=(u,w)=>known(u.total.oreb)&&known(w.total.dreb)&&u.total.oreb+w.total.dreb>0?100*u.total.oreb/(u.total.oreb+w.total.dreb):null;
+    const validPairs=rows=>rows.filter(z=>known(z[1])||known(z[2]));
+    const allWarnings=validate().filter(z=>!z.startsWith('Reconocimiento automático'));
+    if(type==='player'){
+      const p=adv[Number(o.player)];if(!p)throw Error(L('Select a player first.','Selecciona un jugador.'));
+      t=title(L('Player profile','Perfil del jugador'),t);
+      fitted(p.name,m,t,cw,20,true);t+=29;fitted(p.team+'  /  '+(p.min||'-')+' MIN',m,t,cw,10,false,dim);t+=24;
+      const ks=[['PTS',p.pts],['REB',p.reb],['AST',p.ast],['VAL',p.val],['+/-',p.pm]];
+      ks.forEach(([k,n],i)=>{let w=cw/ks.length,x=m+i*w;rect(x,t,w-4,56,panel);text(k,x+(w-4)/2,t+7,9,dim,true,'center');text(v(n),x+(w-4)/2,t+22,21,fg,true,'center')});t+=70;
+      t=title(L('Shooting & efficiency','Tiro y eficiencia'),t);
+      [['2PT',p.m2,p.a2],['3PT',p.m3,p.a3],['FT',p.mf,p.af]].forEach(([k,made,att],i)=>{let w=(cw-18)/3,x=m+i*(w+9),pct=known(made)&&known(att)&&att>0?100*made/att:null;rect(x,t,w,62,panel);text(k,x+w/2,t+7,9,dim,true,'center');text(v(made)+'/'+v(att),x+w/2,t+22,17,fg,true,'center');text(v(pct,1)+(known(pct)?'%':''),x+w/2,t+44,9,fg,false,'center')});t+=76;
+      t=gridTable([L('Metric','Metrica'),L('Value','Valor')],[['TS%',v(p.ts,1)],['eFG%',v(p.efg,1)],['PTS/40',v(p.pts40,1)],['AST/TO',v(p.astto,1)],['STL',v(p.stl)],['TO',v(p.to)]],[3,1],t,21);
+      t+=14;t=title(L('Coaching notes','Notas del entrenador'),t);for(let i=0;i<5;i++){line(m,t+19,r,t+19,edge,.7);t+=23}
+    }else{
+      if(type==='snapshot'||type==='coach'){
+        t=title(type==='coach'?L('Four factors & efficiency','Cuatro factores y eficiencia'):L('Team comparison','Comparacion de equipos'),t);
+        let rows=type==='coach'?[
+          ['eFG%',da.efg,db.efg,true],['TOV%',da.tov,db.tov,true],['OREB%',orb(a,b),orb(b,a),true],['FT Rate',da.ftr,db.ftr,true],['TS%',da.ts,db.ts,true],[L('Est. possessions','Posesiones est.'),da.poss,db.poss,false]
+        ]:[[L('Paint points','Puntos en pintura'),a.total.paint,b.total.paint,false],[L('Rebounds','Rebotes'),a.total.reb,b.total.reb,false],['eFG%',da.efg,db.efg,true],[L('Turnovers (lower is better)','Perdidas (menos es mejor)'),a.total.to,b.total.to,false],[L('Assists','Asistencias'),a.total.ast,b.total.ast,false],[L('Free throws','Tiros libres'),getRate(a,'mf','af'),getRate(b,'mf','af'),true]];
+        rows=validPairs(rows);const half=(cw-18)/2;
+        rows.forEach(([k,n,w,pc],i)=>pairBar(k,n,w,m+(i%2)*(half+18),t+Math.floor(i/2)*34,half,pc));t+=Math.ceil(rows.length/2)*34+5;
+        if(!rows.length){text(L('No comparison data.','Sin datos comparables.'),m,t,9,dim);t+=17}
+        if(type==='snapshot'){
+          const awards=awardList().filter(p=>['val','pts','ast'].includes(p.k)).filter((p,i,l)=>l.findIndex(q=>q.k===p.k)===i);
+          if(awards.length){t=title(L('Game leaders','Protagonistas'),t);let w=(cw-8*(awards.length-1))/awards.length;awards.forEach((p,i)=>{let x=m+i*(w+8);rect(x,t,w,35,panel);fitted(p.label+' / '+v(p.v)+' '+p.u,x+6,t+4,w-12,8,true);fitted(p.p.name,x+6,t+18,w-12,8,false)});t+=42}
+        }
+      }
+      const isCoach=type==='coach', players=state.teams.map(team=>team.players.filter(p=>p.name&&p.name.trim()));
+      const headers=isCoach?[L('Player','Jugador'),'MIN','PTS','TS%','eFG%','PTS/40','AST/TO','+/-']:[L('Player','Jugador'),'MIN','PTS','2PT','3PT','FT','REB','AST','STL','TO','VAL','+/-'];
+      const weights=isCoach?[3.5,1,1,1,1,1,1,1]:[3.5,1.05,.7,.85,.85,.85,.65,.65,.65,.65,.7,.75];
+      const count=players[0].length+players[1].length+4;
+      const rowH=Math.min(type==='box'?18:15,Math.floor((bottom-t-50)/Math.max(count,1)));
+      if(rowH<10)throw Error(L('Too many players for a readable A4 report. Choose Full Report.','Demasiados jugadores para un A4 legible. Elige el informe completo.'));
+      [a,b].forEach((team,i)=>{
+        rect(m,t,cw,17,i?away:accent);fitted(team.name,m+5,t+3,cw-10,9,true,print?white:ink);t+=19;
+        const rows=players[i].map(p=>{if(isCoach){let q=playerAdv(p);return [p.name,p.min||'-',v(p.pts),v(q.ts,1),v(q.efg,1),v(q.pts40,1),v(q.astto,1),plus(p.pm)]}return [p.name,p.min||'-',v(p.pts),pair(p,'m2','a2'),pair(p,'m3','a3'),pair(p,'mf','af'),v(p.reb),v(p.ast),v(p.stl),v(p.to),v(p.val),plus(p.pm)]});
+        if(!isCoach){let q=team.total;rows.push([L('TEAM TOTAL','TOTAL EQUIPO'),q.min||'-',v(team.score),pair(q,'m2','a2'),pair(q,'m3','a3'),pair(q,'mf','af'),v(q.reb),v(q.ast),v(q.stl),v(q.to),v(q.val),plus(q.pm)])}
+        t=gridTable(headers,rows,weights,t,rowH)+6;
+      });
+    }
+    const note=L('Missing values: -. '+(allWarnings.length?'Data quality alerts: '+allWarnings.length+'. Check original.':'Verify statistics against original.'),'Datos ausentes: -. '+(allWarnings.length?'Alertas de calidad: '+allWarnings.length+'. Revisar original.':'Comprueba los datos con el original.'));
+    fitted(note,m,H-53,cw,8,false,dim);
+    return {darkPdf,fg,dim,accent};
+  }
+
+  const compactStyle=options&&options.template!=='full'?compactReport31(options):null;
+  if(!compactStyle){
   newPage(L('Game overview','Resumen del partido'));
   paragraph(state.meta||L('Basketball game','Partido de baloncesto'),9,mut);
   rect(M,y,CW,99,navy);let center=W/2,half=CW/2-18;for(let [t,c,x] of [[a,gold,M+CW/4],[b,'#91bffa',M+CW*3/4]]){wrap(t.name,half,10,true).slice(0,3).forEach((l,i)=>text(l,x,y+12+i*12,10,white,true,'center'));text(fmt(t.score),x,y+47,32,c,true,'center')}text(':',center,y+51,25,white,true,'center');y+=112;
@@ -342,7 +435,8 @@ function makeBoxScorePDF(mode=edition){
   newPage(L('Season analytics','Análisis de temporada'));let d=seasonData11();paragraph(seasonTeam+' / '+seasonYear,12,ink,true);paragraph(L('Games','Partidos')+': '+d.rows.length+'  | W-L: '+d.wins+'-'+d.losses+'  | PPG: '+fmt(d.avg(d.rows.map(r=>r.t),'score'),1));paragraph(seasonPlayer+' / '+d.ps.length+' '+L('games','partidos'),11,ink,true);table(['PPG','RPG','APG'],[[fmt(d.avg(d.ps,'pts'),1),fmt(d.avg(d.ps,'reb'),1),fmt(d.avg(d.ps,'ast'),1)]],[1,1,1]);paragraph(L('Selected team/player; local saved data and current game. July-June season grouping, undated games separate.','Equipo/jugador seleccionados; datos locales y partido actual. Temporada julio-junio, partidos sin fecha separados.'),9,mut);}
   // Source data quality notes, when present.
   let warnings=validate().filter(s=>!s.startsWith('Reconocimiento automático'));if(warnings.length){heading(L('Data quality warnings','Avisos de calidad de datos'));warnings.forEach(s=>paragraph('- '+(uiLang==='en'?english(s):s),9,mut))}
-  pages.push(cmd);let total=pages.length;pages.forEach((c,i)=>{cmd=c;line(M,801,R,801,gold,.8);text('jsprobasket.com',M,811,9,navy,true);text('Built by Coach Justinas Spokas',W/2,811,8,mut,false,'center');text(`${i+1} / ${total}`,R,811,8,mut,false,'right')});
+  }
+  pages.push(cmd);let total=pages.length;pages.forEach((c,i)=>{cmd=c;line(M,801,R,801,compactStyle?.accent||gold,.8);text('jsprobasket.com',M,811,9,compactStyle?.fg||navy,true);text('Built by Coach Justinas Spokas',W/2,811,8,compactStyle?.dim||mut,false,'center');text(`${i+1} / ${total}`,R,811,8,compactStyle?.dim||mut,false,'right')});
   // All PDF instructions use ASCII; text is hex-encoded WinAnsi, so offsets are byte-correct.
   let objects=[null,'<< /Type /Catalog /Pages 2 0 R >>','', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];const imageHex=Array.from(atob(pdfLogoData.split(',')[1]),c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('')+'>';objects.push(`<< /Type /XObject /Subtype /Image /Width 384 /Height 384 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${imageHex.length} >>\nstream\n${imageHex}\nendstream`);let kids=[];pages.forEach(c=>{let id=objects.length,stream=c.join('\n')+'\n';kids.push(`${id} 0 R`);objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Brand 5 0 R >> >> /Contents ${id+1} 0 R >>`,`<< /Length ${stream.length} >>\nstream\n${stream}endstream`)});objects[2]=`<< /Type /Pages /Count ${kids.length} /Kids [${kids.join(' ')}] >>`;let doc='%PDF-1.4\n',offset=[0];for(let i=1;i<objects.length;i++){offset[i]=doc.length;doc+=`${i} 0 obj\n${objects[i]}\nendobj\n`}let xref=doc.length;doc+=`xref\n0 ${objects.length}\n0000000000 65535 f \n`+offset.slice(1).map(v=>String(v).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;return new Blob([doc],{type:'application/pdf'});
 }
@@ -557,4 +651,19 @@ const lang16beta=$('langToggle').onchange;$('langToggle').onchange=e=>{lang16bet
 const renderTheme28=render;render=function(){theme();return renderTheme28.apply(this,arguments)};
 const trendTheme28=trendPanel16;trendPanel16=function(){theme();return trendTheme28.apply(this,arguments)};
 theme();
+
+function openReportStudio31(){
+  const L=(en,es)=>tr(es,en), pro=edition==='pro';
+  let dialog=$('reportStudio31');
+  if(!dialog){dialog=document.createElement('dialog');dialog.id='reportStudio31';dialog.className='v12dialog reportstudio31';document.body.append(dialog)}
+  const templates=[['snapshot','Match Snapshot A4','Resumen visual A4','Score, team comparisons, leaders and all players.','Marcador, comparativas, protagonistas y jugadores.'],['box','Compact Box Score A4','Acta compacta A4','Both team rosters, traditional stats and totals.','Plantillas, estadísticas tradicionales y totales.'],...(pro?[['coach','Coach Analytics A4','Análisis del entrenador A4','Four factors and advanced player statistics.','Cuatro factores y estadísticas individuales avanzadas.'],['player','Individual Player A4','Informe individual A4','Player metrics, shooting and coaching notes.','Métricas, tiro y notas del entrenador.']]:[]),['full','Full Match Report','Informe completo','Original detailed multipage report.','Informe detallado original de varias páginas.']];
+  dialog.innerHTML='<div class="rshead31"><div><div class="v6eyebrow">'+edition.toUpperCase()+' · REPORT STUDIO</div><h2>'+L('Choose your report','Elige tu informe')+'</h2></div><button id="rsClose31" class="ghost" aria-label="'+L('Close','Cerrar')+'">×</button></div><div class="rschoices31">'+templates.map(([k,en,es,de,ds],i)=>'<label class="rschoice31"><input type="radio" name="rsTemplate31" value="'+k+'" '+(i===0?'checked':'')+'><span><b>'+L(en,es)+'</b><small>'+L(de,ds)+'</small></span><i>'+(k==='full'?'PDF':'A4')+'</i></label>').join('')+'</div><label class="field" id="rsPlayerWrap31" hidden>'+L('Player','Jugador')+'<select id="rsPlayer31">'+allPlayers().map((p,i)=>'<option value="'+i+'">'+esc(p.name)+' · '+esc(short(p.team))+'</option>').join('')+'</select></label><label class="field" id="rsThemeWrap31">'+L('PDF style','Estilo PDF')+'<select id="rsTheme31"><option value="light">'+L('Light','Claro')+'</option><option value="dark">'+L('Dark','Oscuro')+'</option><option value="print">'+L('Print friendly','Para imprimir')+'</option></select></label><p class="caption2">'+L('A4 portrait. Website and coach credit included. Large rosters may require the full report.','A4 vertical. Incluye web y firma del entrenador. Las plantillas grandes pueden requerir el informe completo.')+'</p><p id="rsError31" class="notice" hidden></p><button id="rsDownload31" class="primary">'+L('Download PDF','Descargar PDF')+'</button>';
+  function sync(){let k=dialog.querySelector('input:checked').value;$('rsPlayerWrap31').hidden=k!=='player';$('rsThemeWrap31').hidden=k==='full';$('rsError31').hidden=true}
+  dialog.querySelectorAll('input[name="rsTemplate31"]').forEach(el=>el.onchange=sync);$('rsClose31').onclick=()=>dialog.close();sync();
+  $('rsDownload31').onclick=()=>{try{let template=dialog.querySelector('input:checked').value,blob=makeBoxScorePDF(edition,template==='full'?null:{template,theme:$('rsTheme31').value,player:$('rsPlayer31').value});let name=state.teams.map(t=>short(t.name)).join('-').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').toLowerCase();downloadBlob(blob,'jsprobasket-'+edition+'-'+template+'-'+(name||'match')+'-'+uiLang+'.pdf');dialog.close()}catch(e){$('rsError31').textContent=e.message||String(e);$('rsError31').hidden=false}};
+  if(!dialog.open)dialog.showModal();
+}
+const renderStudio31=render;render=function(){const res=renderStudio31.apply(this,arguments);if($('v12PDF'))$('v12PDF').onclick=openReportStudio31;return res};
+$('downloadFullPDF').onclick=openReportStudio31;
+
 </script><script>if("serviceWorker" in navigator&&location.protocol.startsWith("http")){navigator.serviceWorker.register("./sw.js").catch(()=>{})}</script></body></html>

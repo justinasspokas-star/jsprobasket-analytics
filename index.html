@@ -337,12 +337,12 @@ function makeBoxScorePDF(mode=edition, options=null){
     }
     function title(t,top){text(t,m,top,12,fg,true);line(m,top+17,r,top+17,accent,.9);return top+24}
     function pairBar(label,n1,n2,x,top,w,percent=false){
-      text(label,x,top,8,fg,true);const d=percent?1:0,unit=percent?'%':'';
-      text(v(n1,d)+(known(n1)?unit:''),x,top+12,8,fg,true);text(v(n2,d)+(known(n2)?unit:''),x+w,top+12,8,fg,true,'right');
+      fitted(label,x,top,w,8,true,fg);const d=percent?1:0,unit=percent?'%':'';
+      text(v(n1,d)+(known(n1)?unit:''),x,top+10,8,fg,true);text(v(n2,d)+(known(n2)?unit:''),x+w,top+10,8,fg,true,'right');
       const max=percent?Math.max(100,n1||0,n2||0):Math.max(1,n1||0,n2||0), half=(w-6)/2;
-      rect(x,top+24,half,4,panel);rect(x+half+6,top+24,half,4,panel);
-      if(known(n1))rect(x+half-half*Math.max(0,n1)/max,top+24,half*Math.max(0,n1)/max,4,accent);
-      if(known(n2))rect(x+half+6,top+24,half*Math.max(0,n2)/max,4,away);
+      rect(x,top+22,half,4,panel);rect(x+half+6,top+22,half,4,panel);
+      if(known(n1))rect(x+half-half*Math.max(0,n1)/max,top+22,half*Math.max(0,n1)/max,4,accent);
+      if(known(n2))rect(x+half+6,top+22,half*Math.max(0,n2)/max,4,away);
     }
     function gridTable(tops,rows,weights,top,rowH){
       const ws=weights.map(n=>n*cw/weights.reduce((a,b)=>a+b,0));
@@ -384,9 +384,9 @@ function makeBoxScorePDF(mode=edition, options=null){
         t=title(type==='coach'?L('Four factors & efficiency','Cuatro factores y eficiencia'):L('Team comparison','Comparacion de equipos'),t);
         let rows=type==='coach'?[
           ['eFG%',da.efg,db.efg,true],['TOV%',da.tov,db.tov,true],['OREB%',orb(a,b),orb(b,a),true],['FT Rate',da.ftr,db.ftr,true],['TS%',da.ts,db.ts,true],[L('Est. possessions','Posesiones est.'),da.poss,db.poss,false]
-        ]:[[L('Paint points','Puntos en pintura'),a.total.paint,b.total.paint,false],[L('Rebounds','Rebotes'),a.total.reb,b.total.reb,false],['eFG%',da.efg,db.efg,true],[L('Turnovers (lower is better)','Perdidas (menos es mejor)'),a.total.to,b.total.to,false],[L('Assists','Asistencias'),a.total.ast,b.total.ast,false],[L('Free throws','Tiros libres'),getRate(a,'mf','af'),getRate(b,'mf','af'),true]];
+        ]:[[L('Paint points','Puntos en pintura'),a.total.paint,b.total.paint,false],[L('Total rebounds','Rebotes totales'),a.total.reb,b.total.reb,false],['eFG%',da.efg,db.efg,true],[L('Offensive rebounds','Rebotes ofensivos'),a.total.oreb,b.total.oreb,false],[L('Assists','Asistencias'),a.total.ast,b.total.ast,false],[L('Defensive rebounds','Rebotes defensivos'),a.total.dreb,b.total.dreb,false],[L('Free throws','Tiros libres'),getRate(a,'mf','af'),getRate(b,'mf','af'),true],[L('Turnovers (lower is better)','Perdidas (menos es mejor)'),a.total.to,b.total.to,false]];
         rows=validPairs(rows);const half=(cw-18)/2;
-        rows.forEach(([k,n,w,pc],i)=>pairBar(k,n,w,m+(i%2)*(half+18),t+Math.floor(i/2)*34,half,pc));t+=Math.ceil(rows.length/2)*34+5;
+        const pitch=type==='snapshot'?29:34;rows.forEach(([k,n,w,pc],i)=>pairBar(k,n,w,m+(i%2)*(half+18),t+Math.floor(i/2)*pitch,half,pc));t+=Math.ceil(rows.length/2)*pitch+5;
         if(!rows.length){text(L('No comparison data.','Sin datos comparables.'),m,t,9,dim);t+=17}
         if(type==='snapshot'){
           const awards=awardList().filter(p=>['val','pts','ast'].includes(p.k)).filter((p,i,l)=>l.findIndex(q=>q.k===p.k)===i);

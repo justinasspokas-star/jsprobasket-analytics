@@ -79,14 +79,15 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'21.1'})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'22.0'})
         routes={'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()
         if name=='index.html':
             data=data.replace(b'window.JSP_NATIVE_READER = false;',b'window.JSP_NATIVE_READER = true;',1)
-            data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V21.1')
+            data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V22.0')
             data=data.replace(b'Processed in your browser',b'Processed by the hosted reader').replace(b'Procesado en tu navegador',b'Procesado por el lector alojado')
+            data=data.replace(b'</body>',"<script>\n(function(){\nconst priorParse=parse;\nparse=function(text){\nconst partial=[],clean=String(text).split('\\n').filter(line=>{\nif(!line.startsWith('JSP_PARTIAL '))return true;\ntry{partial.push(JSON.parse(line.slice(12)))}catch(e){}return false\n}).join('\\n');\nconst m=priorParse(clean);\nfor(const p of partial){\nconst t=m.teams[p.team];\nif(!t||!p.name||t.players.some(x=>(p.number!=null&&x.number===p.number)||x.name===p.name))continue;\ndelete p.team;t.players.push(p);\nm.warnings.push(fast18('Incomplete OCR row — review: ','Fila OCR incompleta — revisar: ')+p.name)\n}\nreturn m;\n};\nconst priorIssues=rowIssues11;\nrowIssues11=function(p){\nconst out=priorIssues(p);\nfor(const k of ['m2','a2','m3','a3','mf','af','oreb','dreb','reb'])if(p[k]==null)out.push(k);\nif(['oreb','dreb','reb'].every(k=>Number.isFinite(p[k]))&&p.oreb+p.dreb!==p.reb)out.push('oreb','dreb','reb');\nreturn [...new Set(out)];\n};\n})();\n</script>".encode('utf-8')+b'</body>',1)
         return self.reply(200,data,ctype)
     def do_POST(self):
         if urlsplit(self.path).path!='/api/recognize':return self.reply(404,{'error':'Not found'})

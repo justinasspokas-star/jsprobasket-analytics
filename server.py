@@ -8,7 +8,7 @@ MAX=35*1024*1024
 SLOTS=threading.BoundedSemaphore(2)
 
 def run(args, timeout=40):
-    p=subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, env={**os.environ,'OMP_THREAD_LIMIT':'2'})
+    p=subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, env={**os.environ,'OMP_THREAD_LIMIT':'1'})
     if p.returncode: raise ValueError('Document reader could not process this file. Check its format and try again.')
     return p.stdout.decode('utf-8','replace')
 
@@ -22,13 +22,25 @@ def photo_ocr(path):
     scale=min(1,3600/max(w,h))
     if scale<1: im=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
     h,w=im.shape
+    # Prefer the grid-aware reader for FEB screenshots; bound its wall-clock budget.
+    started=time.monotonic()
+    def grid_run(args, timeout=40):
+        left=65-(time.monotonic()-started)
+        if left<=0:raise subprocess.TimeoutExpired(args,65)
+        return run(args,max(1,min(timeout,left)))
+    try:
+        from reader_grid import grid_text
+        text=grid_text(im,path.parent,grid_run)
+        if text:return text
+    except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
+        pass
     bw=cv2.threshold(im,0,255,cv2.THRESH_BINARY_INV|cv2.THRESH_OTSU)[1]
     horiz=cv2.morphologyEx(bw,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(max(35,w//35),1)))
     vert=cv2.morphologyEx(bw,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(1,max(35,h//65))))
     if cv2.countNonZero(horiz)>w*4 and cv2.countNonZero(vert)>h:
         bw=cv2.bitwise_and(bw,cv2.bitwise_not(cv2.bitwise_or(horiz,vert)))
         cleaned=path.parent/(path.stem+'-clean.png');cv2.imwrite(str(cleaned),cv2.bitwise_not(bw));path=cleaned
-    return run(['tesseract',str(path),'stdout','-l','spa+eng','--psm','6','-c','preserve_interword_spaces=1'],35)
+    return run(['tesseract',str(path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],max(15,min(70,100-int(time.monotonic()-started))))
 
 def recognize(data,ctype):
     with tempfile.TemporaryDirectory(prefix='jsp-') as td:

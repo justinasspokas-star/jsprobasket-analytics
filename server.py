@@ -65,7 +65,7 @@ def recognize(data,ctype):
             info=run(['pdfinfo',str(path)],8);m=re.search(r'^Pages:\s+(\d+)',info,re.M)
             if not m: raise ValueError('Could not determine PDF page count.')
             pages=int(m.group(1))
-            if pages>10: raise ValueError('PDF contains more than 10 pages. Upload the pages for one match only.')
+            if pages<1 or pages>10: raise ValueError('PDF contains more than 10 pages. Upload the pages for one match only.')
             full=run(['pdftotext','-layout',str(path),'-'],12)
             texts=full.split('\f')[:pages];texts+=['']*(pages-len(texts))
             scanned=[i for i,t in enumerate(texts,1) if len(re.findall(r'\w+',t))<15]
@@ -80,7 +80,7 @@ def recognize(data,ctype):
                 if cv2.countNonZero(cv2.threshold(image,234,255,cv2.THRESH_BINARY_INV)[1])<=8: continue
                 if used_ocr>=2: raise ValueError('More than two scanned pages. Upload one or two pages at a time.')
                 texts[i-1]=photo_ocr(stem.with_suffix('.png'));used_ocr+=1
-            raw='\n'.join(texts)
+            raw='\f'.join(texts)
             if len(raw.encode('utf-8'))>MAX_OUTPUT:raise ValueError('Extracted document is too large.')
             return {'text':normalize_document(raw),'method':'ocr' if used_ocr else 'digital_pdf'}
         path=folder/'image.png';prepare_image(data,path)

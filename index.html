@@ -328,7 +328,7 @@ function makeBoxScorePDF(mode=edition, options=null){
   function compactReport31(o){
     const type=o.template, darkPdf=o.theme==='dark', print=o.theme==='print';
     const bg=darkPdf?'#101d30':white, fg=darkPdf?'#eef4fc':ink, dim=darkPdf?'#b9c9df':mut, panel=darkPdf?'#20334b':'#eef3f8', edge=darkPdf?'#405574':'#dce4ed', accent=print?'#526276':darkPdf?'#f2ca75':gold, away=print?'#8a98a6':darkPdf?'#91bffa':blue, head=print?'#e4e9ef':navy, headText=print?ink:white;
-    const m=28,r=W-m,cw=r-m, bottom=H-62;
+    const m=28,r=W-m,cw=r-m, bottom=H-74;
     const known=n=>Number.isFinite(n), v=(n,d=0)=>known(n)?fmt(n,d):'-';
     function fitted(t,x,top,max,z=9,bold=false,color=fg,align='left'){
       t=clean(t);while(z>6.5&&width(t,z,bold)>max)z-=.25;
@@ -394,19 +394,20 @@ function makeBoxScorePDF(mode=edition, options=null){
         }
       }
       const isCoach=type==='coach', players=state.teams.map(team=>pdfByMinutes32(team.players.filter(p=>p.name&&p.name.trim())));
-      const headers=isCoach?[L('Player','Jugador'),'MIN','PTS','TS%','eFG%','PTS/40','AST/TO','+/-']:[L('Player','Jugador'),'MIN','PTS','2PT','3PT','FT','REB','AST','STL','TO','VAL','+/-'];
-      const weights=isCoach?[3.5,1,1,1,1,1,1,1]:[3.5,1.05,.7,.85,.85,.85,.65,.65,.65,.65,.7,.75];
+      const headers=isCoach?[L('Player','Jugador'),'MIN','PTS','TS%','eFG%','PTS/40','AST/TO','+/-']:[L('Player','Jugador'),'MIN','PTS','2PT','3PT','FT','OREB','DREB','REB','AST','STL','TO','VAL','+/-'];
+      const weights=isCoach?[3.5,1,1,1,1,1,1,1]:[3.65,1.0,.62,.79,.79,.79,.7,.7,.59,.59,.59,.59,.64,.7];
       const count=players[0].length+players[1].length+4;
       const rowH=Math.min(type==='box'?18:15,Math.floor((bottom-t-50)/Math.max(count,1)));
       if(rowH<10)throw Error(L('Too many players for a readable A4 report. Choose Full Report.','Demasiados jugadores para un A4 legible. Elige el informe completo.'));
       [a,b].forEach((team,i)=>{
         rect(m,t,cw,17,i?away:accent);fitted(team.name,m+5,t+3,cw-10,9,true,print?white:ink);t+=19;
-        const rows=players[i].map(p=>{if(isCoach){let q=playerAdv(p);return [p.name,p.min||'-',v(p.pts),v(q.ts,1),v(q.efg,1),v(q.pts40,1),v(q.astto,1),plus(p.pm)]}return [p.name,p.min||'-',v(p.pts),pair(p,'m2','a2'),pair(p,'m3','a3'),pair(p,'mf','af'),v(p.reb),v(p.ast),v(p.stl),v(p.to),v(p.val),plus(p.pm)]});
-        if(!isCoach){let q=team.total;rows.push([L('TEAM TOTAL','TOTAL EQUIPO'),q.min||'-',v(team.score),pair(q,'m2','a2'),pair(q,'m3','a3'),pair(q,'mf','af'),v(q.reb),v(q.ast),v(q.stl),v(q.to),v(q.val),plus(q.pm)])}
+        const rows=players[i].map(p=>{if(isCoach){let q=playerAdv(p);return [p.name,p.min||'-',v(p.pts),v(q.ts,1),v(q.efg,1),v(q.pts40,1),v(q.astto,1),plus(p.pm)]}return [p.name,p.min||'-',v(p.pts),pair(p,'m2','a2'),pair(p,'m3','a3'),pair(p,'mf','af'),v(p.oreb),v(p.dreb),v(p.reb),v(p.ast),v(p.stl),v(p.to),v(p.val),plus(p.pm)]});
+        if(!isCoach){let q=team.total;rows.push([L('TEAM TOTAL','TOTAL EQUIPO'),q.min||'-',v(team.score),pair(q,'m2','a2'),pair(q,'m3','a3'),pair(q,'mf','af'),v(q.oreb),v(q.dreb),v(q.reb),v(q.ast),v(q.stl),v(q.to),v(q.val),plus(q.pm)])}
         t=gridTable(headers,rows,weights,t,rowH)+6;
       });
     }
     const note=L('Missing values: -. '+(allWarnings.length?'Data quality alerts: '+allWarnings.length+'. Check original.':'Verify statistics against original.'),'Datos ausentes: -. '+(allWarnings.length?'Alertas de calidad: '+allWarnings.length+'. Revisar original.':'Comprueba los datos con el original.'));
+    if(type==='snapshot'||type==='box')fitted(L('OREB: offensive / DREB: defensive / REB: total rebounds.','OREB: ofensivos / DREB: defensivos / REB: rebotes totales.'),m,H-65,cw,7.5,false,dim);
     fitted(note,m,H-53,cw,8,false,dim);
     return {darkPdf,fg,dim,accent};
   }

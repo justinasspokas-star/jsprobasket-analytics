@@ -5,7 +5,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from reader_guard import MAX_BYTES, MAX_OUTPUT, READER_SECONDS, Rejected, Limiter, client_key, read_length, read_body, validate_file, prepare_image
-from reader_formats import normalize_document, deskew, perspective_rows
+from reader_formats import normalize_document, deskew, perspective_rows, photographed_table_retry
 ROOT=Path(__file__).resolve().parent
 MAX=MAX_BYTES
 SLOTS=threading.BoundedSemaphore(1)
@@ -50,6 +50,14 @@ def ocr_candidate_rank(text):
                 teams=model['teams']
                 keys=('m2','a2','m3','a3','mf','af')
                 complete=all(all(t['total'].get(k) is not None and all(p.get(k) is not None for p in t['players']) and sum(p[k] for p in t['players'])==t['total'][k] for k in keys) and all(p.get('pts') is not None for p in t['players']) and sum(p['pts'] for p in t['players'])==t['score'] for t in teams)
+                if complete and model.get('quarters'):
+                    n=2 if model.get('periodType')=='halves' else 4
+                    target=200+25*max(0,len(model['quarters'])-n)
+                    for t in teams:
+                        minutes=[p.get('min','') for p in t['players']]
+                        if all(re.fullmatch(r'\d{1,2}:00',v) for v in minutes):
+                            active=[int(v.split(':')[0]) for v in minutes if v!='00:00']
+                            if abs(sum(active)-target)>max(1,(len(active)+1)/2):complete=False
                 return (3 if complete else 2,sum(len(t['players']) for t in teams),sum(v is not None for t in teams for p in t['players'] for v in p.values()))
             return (3,sum(len(t['players']) for t in model['teams']),0)
         except (ValueError,KeyError,TypeError):return (0,0,0)
@@ -70,7 +78,7 @@ def ocr_candidate_rank(text):
         return (3 if matched and not bad else 2,valid,-bad)
     return (1 if valid else 0,valid,-bad)
 
-def photo_ocr(path):
+def photo_ocr(path, original_jpeg=None):
     # Remove printed table borders only when long horizontal AND vertical rules exist.
     # Keeps original file unmodified; no guessing or filling missing cells.
     import cv2
@@ -91,6 +99,31 @@ def photo_ocr(path):
             if ocr_candidate_rank(perspective_candidate)[0]>=3:return perspective_candidate
     except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
         pass
+    table_candidates=[]
+    # Alternative photographed-table pass, budgeted separately from general/grid OCR.
+    paper_im=im
+    if original_jpeg is not None:
+        # A JPEG's luminance channel retains the printed glyph edges without RGB conversion.
+        native_path=path.parent/(path.stem+'-luma.png')
+        prepare_image(original_jpeg,native_path,native_luma=True)
+        native=cv2.imread(str(native_path),cv2.IMREAD_GRAYSCALE)
+        if native is not None:paper_im=native
+    for scale,wide in ((1.75,False),(1.5,False),(1.8,True)):
+        left=getattr(CLOCK,'deadline',started+READER_SECONDS)-time.monotonic()
+        if left<12:break
+        try:
+            photo=photographed_table_retry(paper_im,scale,wide)
+            if photo is None:break
+            retry_path=path.parent/(path.stem+f'-paper-{scale}.png')
+            cv2.imwrite(str(retry_path),photo)
+            body=run(['tesseract',str(retry_path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],min(19,left-2))
+            if normalize_document(body).startswith('JSP_GAME44 '):
+                table_candidates.append(body)
+                if ocr_candidate_rank(body)[0]>=3:return body
+        except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
+            pass
+    if table_candidates and time.monotonic()-started>35:
+        return max(table_candidates,key=ocr_candidate_rank)
     im=deskew(im)
     normalized=path.parent/(path.stem+'-normalized.png');cv2.imwrite(str(normalized),im);path=normalized
     h,w=im.shape
@@ -114,7 +147,7 @@ def photo_ocr(path):
     if cv2.countNonZero(horiz)>w*4 and cv2.countNonZero(vert)>h:
         bw=cv2.bitwise_and(bw,cv2.bitwise_not(cv2.bitwise_or(horiz,vert)))
         cleaned=path.parent/(path.stem+'-clean.png');cv2.imwrite(str(cleaned),cv2.bitwise_not(bw));path=cleaned
-    candidates=[c for c in (perspective_candidate,grid_candidate) if c]
+    candidates=[c for c in (perspective_candidate,grid_candidate,*table_candidates) if c]
     try:
         candidates.append(run(['tesseract',str(path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],max(8,min(24,70-int(time.monotonic()-started)))))
     except (subprocess.TimeoutExpired,ValueError):
@@ -156,7 +189,7 @@ def recognize(data,ctype):
             if len(raw.encode('utf-8'))>MAX_OUTPUT:raise ValueError('Extracted document is too large.')
             return {'text':normalize_document(raw),'method':'ocr' if used_ocr else 'digital_pdf'}
         path=folder/'image.png';prepare_image(data,path)
-        return {'text':normalize_document(photo_ocr(path)),'method':'ocr'}
+        return {'text':normalize_document(photo_ocr(path, data if kind=='jpeg' else None)),'method':'ocr'}
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
@@ -177,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'55.3','max_upload_mb':20})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'55.4','max_upload_mb':20})
         routes={'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()

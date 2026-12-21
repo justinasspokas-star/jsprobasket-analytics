@@ -154,6 +154,13 @@ class ReleaseChecks(unittest.TestCase):
             return team+'\nTOTAL FG% 1st Qtr: 5-10. 50% 2nd Qtr: 5-10 50%\n3-Pt FG% 1st Qtr: 2-4 50% 2nd Qtr: 3-6 50%\nF Throw % 1st Qtr: 2-4 50% 2nd Qtr: 3-6 50%'
         photo=college_page('Basketball Box Score (0:00 2nd Half)\n'+part_lines(side('Team A'))+'\n'+part_lines(side('Team B')))
         self.assertEqual(photo['quarters'],[[14,14],[16,16]])
+        conference=txt.split('\n',2)[2].replace('Team A 30 * 1-0','Team A 30 « 5-5, 0-0').replace('Team B 30 * 1-0','Team B 30 © 10-0, 0-0')
+        conference=conference.replace('02 Player 2',chr(92)+'2 Player 2',1)
+        conference+='\nScore by periods\nTeam A 7 8 7 8 30\nTeam B 8 7 8 7 30'
+        parsed=college_page(conference)
+        self.assertEqual([(t['name'],t['score']) for t in parsed['teams']],[('Team A',30),('Team B',30)])
+        self.assertEqual(parsed['teams'][0]['players'][2]['number'],12)
+        self.assertEqual(parsed['quarters'],[[7,8],[8,7],[7,8],[8,7]])
         halves=txt.replace('0:00 4th','0:00 2nd Half')+'\nScore by periods\n1st 2nd Total\nTeam A 14 16 30\nTeam B 13 17 30'
         mh=college_page(halves)
         self.assertIsNotNone(mh)

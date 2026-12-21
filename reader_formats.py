@@ -83,11 +83,13 @@ def colnum(s):
     s=s.translate(COL_NUM_TRANSLATION)
     return int(s) if re.fullmatch(r'\d{1,3}',s) else None
 
+# College headers may print the overall and conference records after the score.
+COL_HEADER=re.compile(r'^(.+?)\s+(\d{1,3})\s+[+*•·.:«»©]?\s*\d+\s*[-–]\s*\d+(?:\s*[,;]\s*\d+\s*[-–]\s*\d+)?\s*$')
 def college_layout(text):
     title=bool(re.search(r'Basketba[lI]{2}\s+Box\s+Score',text,re.I))
     header=bool(re.search(r'FGM\s*[-–_/ ]*A',text,re.I) and re.search(r'3PM\s*[-–_/ ]*A',text,re.I))
     # A title plus quarter shooting breakdowns and two team roster headings is also evidence.
-    records=re.findall(r'(?m)^.+?\s+\d{1,3}\s+[+*•·.:]?\s*\d+\s*[-–]\s*\d+\s*$',text)
+    records=[m for line in text.splitlines() if (m:=COL_HEADER.fullmatch(line.strip())) and re.search(r'[A-Za-z]',m[1])]
     return (title and (header or (len(records)>=2 and len(re.findall(r'TOTAL\s+FG',text,re.I))>=2))) or (header and len(records)>=2 and bool(re.search(r'Score\s+by\s+periods',text,re.I)))
 
 def college_page(text):
@@ -98,12 +100,12 @@ def college_page(text):
     groups=[];g=None;warnings=[];periods=[]
     for line in text.splitlines():
         line=line.strip()
-        head=re.match(r'^(.+?)\s+(\d{1,3})\s+[+*•·.:]?\s*\d+\s*[-–]\s*\d+\s*$',line)
+        head=COL_HEADER.fullmatch(line)
         if head and re.search(r'[A-Za-z]',head[1]):
             g={'name':head[1],'score':int(head[2]),'players':[],'total':{},'parts':{},'teamreb':None,'point_checks':[],'short_tails':[]};groups.append(g);continue
         if g is None:continue
         if re.match(r'^TM\s*Team\b',line,re.I):
-            nums=[colnum(x) for x in line.split()[1:]]
+            nums=[colnum(x) for x in line.split()[1:]] or [0,0,0]
             if len(nums)==3 and None not in nums and nums[0]+nums[1]==nums[2]:g['teamreb']=nums
             continue
         label=None
@@ -116,7 +118,7 @@ def college_page(text):
             continue
         shot=re.search(rf'\s+({COL_DIGITS}{{1,3}})[.,)]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)
         if not shot:continue
-        name=line[:shot.start()].strip();total=bool(re.fullmatch(r'Totals?',name,re.I));player=re.match(rf'^({COL_DIGITS}{{1,3}})\s+(.+?)\s*\*?$',name)
+        name=line[:shot.start()].strip();total=bool(re.fullmatch(r'Totals?',name,re.I));player=re.match(rf'^({COL_DIGITS}{{1,3}}|\x5c[0-9])\s+(.+?)\s*\*?$',name)
         if not total and not player:continue
         minute=colnum(shot[1]);nums=[colnum(x) for x in shot.groups()[1:7]]
         fg,fa,m3,a3,mf,af=nums
@@ -134,7 +136,7 @@ def college_page(text):
             g['point_checks']=[c for c in g['point_checks'] if not c[3]]
             if needs_point_check:g['point_checks'].append((p,expected,name,True))
         else:
-            number=colnum(player[1]);p.update(number=number,name=player[2].strip(' *'))
+            number=colnum(player[1].replace(chr(92),'1'));p.update(number=number,name=player[2].strip(' *'))
             if not p['name'] or not re.search(r'[A-Za-z]',p['name']):continue
             if any(x['number']==number for x in g['players']) and number is not None:continue
             g['players'].append(p)
@@ -237,6 +239,46 @@ def perspective_rows(im):
     scale=min(1.5,3400/max(h,w))
     if scale>1:out=cv2.resize(out,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
     return out
+
+def photographed_table_retry(im, scale_up=1.5, remove_rules=False):
+    """Retry a skewed paper table whose top edge is obscured by a dark object."""
+    import cv2,numpy as np
+    h,w=im.shape
+    scale=min(1.,1024/max(h,w))
+    sample=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+    sh,sw=sample.shape
+    # Keep ordinary screenshots and clean documents on the original reader.
+    upper=np.mean(sample[:max(1,int(sh*.10))]<85,axis=1)
+    if np.count_nonzero(upper>.37)<sh*.014:return None
+    lines=cv2.HoughLinesP(cv2.Canny(sample,50,150),1,np.pi/1800,65,
+                          minLineLength=int(sw*.30),maxLineGap=25)
+    if lines is None:return None
+    rules=[]
+    for x,y,u,v in lines.reshape(-1,4):
+        span=abs(u-x); yy=(y+v)/2/sh
+        if span<sw*.32 or not .075<yy<.74 or abs(v-y)>=.085*span:continue
+        rules.append((yy,(v-y)/(u-x),span))
+    early=[(y,a,n) for y,a,n in rules if y<=.23 and n>=sw*.58]
+    late=[(y,a,n) for y,a,n in rules if y>=.53]
+    if len(early)<2 or len(late)<2:return None
+    ya,sa,_=np.median(early,axis=0);yb,sb,_=np.median(late,axis=0)
+    if yb-ya<.28 or not .018<=abs(sa)<=.078:return None
+    a=round(float(np.clip((sb-sa)/(yb-ya),-.07,.07))*.85,3)
+    b=round(float(sa-a*ya+np.clip(sa*.50,-.024,.024)),3)
+    y,x=np.indices((h,w),dtype=np.float32)
+    out=cv2.remap(im,x,(y+(a*y/h+b)*(x-w/2)).astype(np.float32),cv2.INTER_CUBIC,borderValue=255)
+    top=round(float(np.clip(ya-.037,.035,.115)),2)
+    # A wider retry avoids clipping tight document margins.
+    end_y,end_x=(.97,.985) if remove_rules else (.91,.96)
+    out=out[int(h*top):int(h*end_y),int(w*.02):int(w*end_x)]
+    if remove_rules:
+        ink=cv2.adaptiveThreshold(out,255,cv2.ADAPTIVE_THRESH_GAUSSIAN_C,cv2.THRESH_BINARY_INV,35,13)
+        rules=cv2.morphologyEx(ink,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(max(75,w//16),1)))
+        if cv2.countNonZero(rules):
+            rules=cv2.dilate(rules,np.ones((3,3),np.uint8))
+            out=cv2.inpaint(out,rules,3,cv2.INPAINT_TELEA)
+    scale=min(scale_up,3600/max(out.shape))
+    return cv2.resize(out,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC) if scale>1 else out
 
 def normalize_document(text):
     # A full match must be parsed as a whole; never append per-quarter rosters.

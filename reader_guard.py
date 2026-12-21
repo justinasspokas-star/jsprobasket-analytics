@@ -29,7 +29,7 @@ def validate_file(data,ctype):
         raise Rejected(415,'File content does not match its format.')
     return kind
 
-def prepare_image(data, path):
+def prepare_image(data, path, native_luma=False):
     from PIL import Image, ImageOps, UnidentifiedImageError
     try:
         with warnings.catch_warnings():
@@ -39,6 +39,8 @@ def prepare_image(data, path):
                 if min(w,h)<50 or max(w,h)>MAX_SIDE or w*h>MAX_PIXELS:
                     raise Rejected(413,'Image dimensions exceed the supported limit (24 megapixels).')
                 if getattr(im,'n_frames',1)!=1:raise Rejected(415,'Animated images are not supported.')
+                if native_luma and im.format=='JPEG' and im.mode in ('RGB','L'):
+                    im.draft('L',im.size)
                 im=ImageOps.exif_transpose(im)
                 im.thumbnail((3600,3600),Image.Resampling.LANCZOS)
                 if 'A' in im.getbands() or 'transparency' in im.info:

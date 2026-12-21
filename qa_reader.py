@@ -107,4 +107,22 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(ocr_candidate_rank(text),(3,10,0))
         self.assertLess(ocr_candidate_rank(text.replace('200:00 10 5/10','200:00 12 6/10',1))[0],3)
 
+    def test_college_layout(self):
+        from reader_formats import college_page
+        def side(name):
+            rows=[f'{i:02} Player {i} 40 2-4 1-2 1-2 1 2 3 2 1 0 1 2 6' for i in range(5)]
+            return '\n'.join([name+' 30 * 1-0','## Player Min FGM-A 3PM-A FTM-A OREB DREB REB AST STL BLK TO PF PTS',*rows,'TMTeam 1 2 3','Totals 200 10-20 5-10 5-10 6 12 18 10 5 0 5 10 30'])
+        txt='Basketball Box Score (0:00 4th)\n12/15/2026\n'+side('Team A')+'\n'+side('Team B')
+        m=college_page(txt)
+        self.assertIsNotNone(m)
+        self.assertEqual(m['meta'],'15/12/2026')
+        self.assertEqual(m['importFormat'],'college')
+        self.assertEqual([len(t['players']) for t in m['teams']],[5,5])
+        self.assertEqual(m['teams'][0]['total']['m2'],5)
+        self.assertEqual(m['teams'][0]['total']['reb'],18)
+        self.assertEqual(m['teams'][0]['players'][0]['min'],'40:00')
+        self.assertTrue(normalize_document(txt).startswith('JSP_GAME44 '))
+        self.assertIsNone(college_page(txt.replace('0:00 4th','5:00 3rd')))
+        self.assertTrue(normalize_document(txt+'\f'+txt).startswith('JSP_WARNING44 MULTIPLE'))
+
 if __name__=='__main__':unittest.main(verbosity=2)

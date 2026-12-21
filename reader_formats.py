@@ -125,6 +125,12 @@ def college_page(text):
         if None in nums or not(0<=m3<=fg<=fa and m3<=a3<=fa and fg-m3<=fa-a3 and mf<=af):continue
         p={'min':f'{minute:02d}:00' if minute is not None and (minute<=300 if total else minute<=60) else '', 'm2':fg-m3,'a2':fa-a3,'m3':m3,'a3':a3,'mf':mf,'af':af}
         tail=shot[8].split();p.update(dict(zip(COL_KEYS,[colnum(x) for x in tail])) if len(tail)==9 else {k:None for k in COL_KEYS})
+        # Recover an independently printed foul total from a noisy tail only
+        # when the adjacent score and the shooting columns both match.
+        if total and p['pf'] is None:
+            last=re.search(r'(?<![\w])([0-9]{1,3})[\W_]+([0-9]{1,3})[.,]?\s*$',shot[8])
+            if last and int(last[2])==g['score']==2*fg+m3+mf:
+                p['pf']=int(last[1])
         expected=2*fg+m3+mf
         needs_point_check=p['pts']!=expected
         if needs_point_check:p['pts']=None
@@ -188,6 +194,8 @@ def college_page(text):
                 for k,extra in zip(('oreb','dreb','reb'),tr):
                     if t.get(k) is None:t[k]=sum(p[k] for p in ps)+extra
         else:warnings.append('Roster shooting totals require review: '+g['name'])
+        if t.get('pf') is not None and all(p.get('pf') is not None for p in ps) and sum(p['pf'] for p in ps)!=t['pf']:
+            warnings.append('Verify player fouls against the printed team total: '+g['name'])
         if not t.get('min') and complete and all(p.get('min') for p in ps):t['min']=f"{sum(int(p['min'].split(':')[0]) for p in ps)}:00"
         t['pts']=g['score']
     qs=list(map(list,zip(*periods))) if len(periods)==2 and all(periods) and len(periods[0])==len(periods[1]) else []

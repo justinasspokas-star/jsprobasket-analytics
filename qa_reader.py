@@ -161,6 +161,10 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual([(t['name'],t['score']) for t in parsed['teams']],[('Team A',30),('Team B',30)])
         self.assertEqual(parsed['teams'][0]['players'][2]['number'],12)
         self.assertEqual(parsed['quarters'],[[7,8],[8,7],[7,8],[8,7]])
+        noisy_pf=txt.replace('1 2 6','1 4 6',1).replace('6 12 18 10 5 0 5 10 30','6 ? 18 @ 5 0 & :10;— 30',1)
+        mf=college_page(noisy_pf)
+        self.assertEqual(mf['teams'][0]['total']['pf'],10)
+        self.assertTrue(any('Verify player fouls' in w for w in mf['warnings']))
         halves=txt.replace('0:00 4th','0:00 2nd Half')+'\nScore by periods\n1st 2nd Total\nTeam A 14 16 30\nTeam B 13 17 30'
         mh=college_page(halves)
         self.assertIsNotNone(mh)

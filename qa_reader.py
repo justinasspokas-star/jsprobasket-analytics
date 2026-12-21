@@ -140,6 +140,15 @@ class ReleaseChecks(unittest.TestCase):
         inconsistent=college_page(glyphs.replace('0 3 Il','0 3 12',1))
         self.assertIsNone(inconsistent['teams'][0]['players'][1]['pts'])
         self.assertTrue(any('Verify points against shooting totals' in w for w in inconsistent['warnings']))
+        # With independent team checks, repair incorrect or unreadable PTS.
+        damaged=txt.replace('1 2 6','1 2 16',1).replace('1 2 6','1 2 A',1)
+        repaired=college_page(damaged)
+        self.assertEqual([p['pts'] for p in repaired['teams'][0]['players']],[6]*5)
+        self.assertFalse(any('Verify points against shooting totals' in w for w in repaired['warnings']))
+        fused=college_page(txt.replace('1 2 3 2 1 0 1 2 6','1 2 3 2 1 0 1 ee',1))
+        first=fused['teams'][0]['players'][0]
+        self.assertEqual((first['oreb'],first['reb'],first['ast'],first['stl'],first['to'],first['pts']),(1,3,2,1,1,6))
+        self.assertIsNone(first['pf'])
         def part_lines(team):
             # Photo OCR occasionally attaches a period to a shooting-attempt count.
             return team+'\nTOTAL FG% 1st Qtr: 5-10. 50% 2nd Qtr: 5-10 50%\n3-Pt FG% 1st Qtr: 2-4 50% 2nd Qtr: 3-6 50%\nF Throw % 1st Qtr: 2-4 50% 2nd Qtr: 3-6 50%'

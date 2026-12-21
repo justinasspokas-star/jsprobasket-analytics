@@ -100,7 +100,7 @@ def college_page(text):
         line=line.strip()
         head=re.match(r'^(.+?)\s+(\d{1,3})\s+[+*•·.:]?\s*\d+\s*[-–]\s*\d+\s*$',line)
         if head and re.search(r'[A-Za-z]',head[1]):
-            g={'name':head[1],'score':int(head[2]),'players':[],'total':{},'parts':{},'teamreb':None};groups.append(g);continue
+            g={'name':head[1],'score':int(head[2]),'players':[],'total':{},'parts':{},'teamreb':None,'point_checks':[],'short_tails':[]};groups.append(g);continue
         if g is None:continue
         if re.match(r'^TM\s*Team\b',line,re.I):
             nums=[colnum(x) for x in line.split()[1:]]
@@ -124,18 +124,26 @@ def college_page(text):
         p={'min':f'{minute:02d}:00' if minute is not None and (minute<=300 if total else minute<=60) else '', 'm2':fg-m3,'a2':fa-a3,'m3':m3,'a3':a3,'mf':mf,'af':af}
         tail=shot[8].split();p.update(dict(zip(COL_KEYS,[colnum(x) for x in tail])) if len(tail)==9 else {k:None for k in COL_KEYS})
         expected=2*fg+m3+mf
-        if p['pts']!=expected:
-            p['pts']=expected if p['pts'] is None else None
-            warnings.append('Verify points against shooting totals: '+name)
+        needs_point_check=p['pts']!=expected
+        if needs_point_check:p['pts']=None
         if all(p.get(k) is not None for k in ('oreb','dreb','reb')) and p['oreb']+p['dreb']!=p['reb']:
             for k in ('oreb','dreb','reb'):p[k]=None
             warnings.append('Review rebound columns: '+name)
-        if total:g['total']=p
+        if total:
+            g['total']=p
+            g['point_checks']=[c for c in g['point_checks'] if not c[3]]
+            if needs_point_check:g['point_checks'].append((p,expected,name,True))
         else:
             number=colnum(player[1]);p.update(number=number,name=player[2].strip(' *'))
             if not p['name'] or not re.search(r'[A-Za-z]',p['name']):continue
             if any(x['number']==number for x in g['players']) and number is not None:continue
             g['players'].append(p)
+            if needs_point_check:g['point_checks'].append((p,expected,name,False))
+            # The last two columns can fuse into one unreadable OCR token.
+            if len(tail)==8 and colnum(tail[-1]) is None:
+                prefix=list(map(colnum,tail[:-1]))
+                if all(v is not None for v in prefix) and prefix[0]+prefix[1]==prefix[2]:
+                    g['short_tails'].append((p,prefix))
     if len(groups)!=2 or any(len(g['players'])<3 for g in groups):return None
     for g in groups:
         t=g['total'];part=g.pop('parts');tr=g.pop('teamreb');ps=g['players']
@@ -152,7 +160,25 @@ def college_page(text):
         if all(t.get(k) is not None for k in ('m2','m3','mf')) and 2*t['m2']+3*t['m3']+t['mf']!=g['score']:
             for k in ('m2','a2','m3','a3','mf','af'):t[k]=None
             warnings.append('Team shooting totals conflict with scoreboard: '+g['name'])
-        complete=all(p.get('pts') is not None for p in ps) and sum(p['pts'] for p in ps)==g['score'] and all(t.get(k) is not None and all(p.get(k) is not None for p in ps) and sum(p[k] for p in ps)==t[k] for k in ('m2','a2','m3','a3','mf','af'))
+        checks=g.pop('point_checks')
+        shots_match=all(t.get(k) is not None and all(p.get(k) is not None for p in ps) and sum(p[k] for p in ps)==t[k] for k in ('m2','a2','m3','a3','mf','af'))
+        # Repair a noisy PTS cell only with two independent checks: all printed
+        # shooting totals must match the roster, and calculated points must match the scoreboard.
+        reconciled=shots_match and sum(2*p['m2']+3*p['m3']+p['mf'] for p in ps)==g['score']
+        for p,expected,name,is_total in checks:
+            if reconciled and (not is_total or expected==g['score']):p['pts']=expected
+            else:warnings.append('Verify points against shooting totals: '+name)
+        complete=reconciled and all(p.get('pts') is not None for p in ps) and sum(p['pts'] for p in ps)==g['score']
+        short=g.pop('short_tails')
+        if complete and len(short)==1:
+            row,prefix=short[0]
+            # Do not let a short row shift its columns. Restore a value only
+            # when the independently read team total confirms that column.
+            for j,(k,v) in enumerate(zip(COL_KEYS,prefix)):
+                extras=(tr[j] if tr is not None else None) if j<3 else 0
+                others=[p[k] for p in ps if p is not row]
+                if extras is not None and t.get(k) is not None and all(x is not None for x in others) and sum(others)+v+extras==t[k]:
+                    row[k]=v
         if complete:
             for k in ('ast','stl','blocks','to','pf'):
                 if t.get(k) is None and all(p.get(k) is not None for p in ps):t[k]=sum(p[k] for p in ps)

@@ -76,18 +76,25 @@ def fiba_page(text):
 COL_KEYS=('oreb','dreb','reb','ast','stl','blocks','to','pf','pts')
 COL_PAIR=r'([0-9OIl|S]+)\s*[-–—/]\s*([0-9OIl|S]+)'
 def colnum(s):
-    s=s.strip('.,:;()«»')
+    s=s.strip('.,:;()«»{}')
     if len(s)>1 and not re.search(r'\d',s):return None
     s=s.translate(str.maketrans('OolI|S]','0011151'))
     return int(s) if re.fullmatch(r'\d{1,3}',s) else None
 
+def college_layout(text):
+    title=bool(re.search(r'Basketba[lI]{2}\s+Box\s+Score',text,re.I))
+    header=bool(re.search(r'FGM\s*[-–_/ ]*A',text,re.I) and re.search(r'3PM\s*[-–_/ ]*A',text,re.I))
+    # A title plus quarter shooting breakdowns and two team roster headings is also evidence.
+    records=re.findall(r'(?m)^.+?\s+\d{1,3}\s+[+*•·.:]?\s*\d+\s*[-–]\s*\d+\s*$',text)
+    return (title and (header or (len(records)>=2 and len(re.findall(r'TOTAL\s+FG',text,re.I))>=2))) or (header and len(records)>=2 and bool(re.search(r'Score\s+by\s+periods',text,re.I)))
+
 def college_page(text):
-    if not re.search(r'Basketball\s+Box\s+Score',text,re.I) or not re.search(r'FGM\s*[-–_/]\s*A',text,re.I) or not re.search(r'3PM\s*[-–_/]\s*A',text,re.I):return None
+    if not college_layout(text):return None
     if re.search(r'Basketball\s+Box\s+Score\s*\(\s*(?!0:00\s+(?:4th|OT|\d+OT))\d+:\d+',text,re.I):return None
     groups=[];g=None;warnings=[];periods=[]
     for line in text.splitlines():
         line=line.strip()
-        head=re.match(r'^(.+?)\s+(\d{1,3})\s+[+*•·]\s*\d+\s*-\s*\d+\s*$',line)
+        head=re.match(r'^(.+?)\s+(\d{1,3})\s+[+*•·.:]?\s*\d+\s*[-–]\s*\d+\s*$',line)
         if head and re.search(r'[A-Za-z]',head[1]):
             g={'name':head[1],'score':int(head[2]),'players':[],'total':{},'parts':{},'teamreb':None};groups.append(g);continue
         if g is None:continue
@@ -103,7 +110,7 @@ def college_page(text):
             pairs=[(int(a),int(b)) for a,b in re.findall(r'\b(\d{1,3})\s*[-–/]\s*(\d{1,3})\s+\d+(?:[.,]\d+)?\s*%',line)]
             if len(pairs)==4 and all(a<=b for a,b in pairs):g['parts'][label]=pairs
             continue
-        shot=re.search(r'\s+([0-9OIl|S\]:]{1,4})\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)
+        shot=re.search(r'\s+([0-9OIl|S\]:]{1,4})[.,)]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)
         if not shot:continue
         name=line[:shot.start()].strip();total=bool(re.fullmatch(r'Totals?',name,re.I));player=re.match(r'^([0-9OIl|S\]]{1,3})\s+(.+?)\s*\*?$',name)
         if not total and not player:continue
@@ -138,7 +145,9 @@ def college_page(text):
                 periods.append([2*f+th+ft for (f,_),(th,_),(ft,_) in zip(part['fg'],part['three'],part['ft'])])
             else:periods.append(None)
         else:periods.append(None)
-        if all(t.get(k) is not None for k in ('m2','m3','mf')) and 2*t['m2']+3*t['m3']+t['mf']!=g['score']:return None
+        if all(t.get(k) is not None for k in ('m2','m3','mf')) and 2*t['m2']+3*t['m3']+t['mf']!=g['score']:
+            for k in ('m2','a2','m3','a3','mf','af'):t[k]=None
+            warnings.append('Team shooting totals conflict with scoreboard: '+g['name'])
         complete=all(p.get('pts') is not None for p in ps) and sum(p['pts'] for p in ps)==g['score'] and all(t.get(k) is not None and all(p.get(k) is not None for p in ps) and sum(p[k] for p in ps)==t[k] for k in ('m2','a2','m3','a3','mf','af'))
         if complete:
             for k in ('ast','stl','blocks','to','pf'):
@@ -185,7 +194,7 @@ def perspective_rows(im):
 
 def normalize_document(text):
     # A full match must be parsed as a whole; never append per-quarter rosters.
-    if re.search(r'Basketball\s+Box\s+Score',text,re.I) and re.search(r'FGM\s*[-–_/]\s*A',text,re.I):
+    if college_layout(text):
         matches=[college_page(p) for p in text.split('\f')];matches=[m for m in matches if m]
         if len(matches)==1:return 'JSP_GAME44 '+json.dumps(matches[0],ensure_ascii=False,separators=(',',':'))+'\n'+text
         if len(matches)>1:return 'JSP_WARNING44 MULTIPLE\n'+text

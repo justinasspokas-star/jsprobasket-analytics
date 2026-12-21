@@ -122,6 +122,11 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(m['teams'][0]['total']['reb'],18)
         self.assertEqual(m['teams'][0]['players'][0]['min'],'40:00')
         self.assertTrue(normalize_document(txt).startswith('JSP_GAME44 '))
+        noisy=txt.replace('40 2-4','40) 2-4',1).replace('Team A 30 * 1-0','Team A 30 1-0').replace('FGM-A','FGM A').replace('3PM-A','3PM_A')
+        decoded=college_page(noisy)
+        self.assertIsNotNone(decoded)
+        self.assertEqual([len(t['players']) for t in decoded['teams']],[5,5])
+        self.assertEqual(decoded['teams'][0]['players'][0]['min'],'40:00')
         self.assertIsNone(college_page(txt.replace('0:00 4th','5:00 3rd')))
         self.assertTrue(normalize_document(txt+'\f'+txt).startswith('JSP_WARNING44 MULTIPLE'))
 

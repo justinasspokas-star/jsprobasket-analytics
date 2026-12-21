@@ -127,6 +127,19 @@ class ReleaseChecks(unittest.TestCase):
         self.assertIsNotNone(decoded)
         self.assertEqual([len(t['players']) for t in decoded['teams']],[5,5])
         self.assertEqual(decoded['teams'][0]['players'][0]['min'],'40:00')
+        # Font/lighting on phone photos causes 1 to read as I, l, ], !, or |.
+        glyphs=txt.replace('40 2-4 1-2 1-2 1 2 3 2 1 0 1 2 6',
+                           '40 2-4 I-2 ]-2 ! 2 3 2 l 0 | 2 6',1)
+        glyphs=glyphs.replace('40 2-4 1-2 1-2 1 2 3 2 1 0 1 2 6',
+                              '38 4-1] 3-7 0-0 0 3 3 0 1 0 0 3 Il',1)
+        mg=college_page(glyphs)
+        first,second=mg['teams'][0]['players'][:2]
+        self.assertEqual((first['mf'],first['oreb'],first['stl'],first['to']),(1,1,1,1))
+        self.assertEqual((second['a2'],second['m3'],second['pts']),(4,3,11))
+        self.assertFalse(any('Verify points against shooting totals' in w for w in mg['warnings']))
+        inconsistent=college_page(glyphs.replace('0 3 Il','0 3 12',1))
+        self.assertIsNone(inconsistent['teams'][0]['players'][1]['pts'])
+        self.assertTrue(any('Verify points against shooting totals' in w for w in inconsistent['warnings']))
         halves=txt.replace('0:00 4th','0:00 2nd Half')+'\nScore by periods\n1st 2nd Total\nTeam A 14 16 30\nTeam B 13 17 30'
         mh=college_page(halves)
         self.assertIsNotNone(mh)

@@ -74,11 +74,13 @@ def fiba_page(text):
     return {'meta':meta,'quarters':qs,'teams':groups,'warnings':warnings,'importFormat':'fiba'}
 
 COL_KEYS=('oreb','dreb','reb','ast','stl','blocks','to','pf','pts')
-COL_PAIR=r'([0-9OIl|S]+)\s*[-–—/]\s*([0-9OIl|S]+)'
+# Confined to already-detected numeric columns of the college layout.
+COL_DIGITS=r"[0-9OoIiLl|!S\]]"
+COL_PAIR=rf"({COL_DIGITS}{{1,3}})\s*[-–—/]\s*({COL_DIGITS}{{1,3}})"
+COL_NUM_TRANSLATION=str.maketrans('OoIiLl|!S]','0011111151')
 def colnum(s):
     s=s.strip('.,:;()«»{}')
-    if len(s)>1 and not re.search(r'\d',s):return None
-    s=s.translate(str.maketrans('OolI|S]','0011151'))
+    s=s.translate(COL_NUM_TRANSLATION)
     return int(s) if re.fullmatch(r'\d{1,3}',s) else None
 
 def college_layout(text):
@@ -112,9 +114,9 @@ def college_page(text):
             pairs=[(int(a),int(b)) for a,b in re.findall(r'\b(\d{1,3})\s*[-–/]\s*(\d{1,3})\s+\d+(?:[.,]\d+)?\s*%',line)]
             if len(pairs) in (2,3,4,5,6,7,8) and all(a<=b for a,b in pairs):g['parts'][label]=pairs
             continue
-        shot=re.search(r'\s+([0-9OIl|S\]:]{1,4})[.,)]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)
+        shot=re.search(rf'\s+({COL_DIGITS}{{1,3}})[.,)]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)
         if not shot:continue
-        name=line[:shot.start()].strip();total=bool(re.fullmatch(r'Totals?',name,re.I));player=re.match(r'^([0-9OIl|S\]]{1,3})\s+(.+?)\s*\*?$',name)
+        name=line[:shot.start()].strip();total=bool(re.fullmatch(r'Totals?',name,re.I));player=re.match(rf'^({COL_DIGITS}{{1,3}})\s+(.+?)\s*\*?$',name)
         if not total and not player:continue
         minute=colnum(shot[1]);nums=[colnum(x) for x in shot.groups()[1:7]]
         fg,fa,m3,a3,mf,af=nums
@@ -194,7 +196,7 @@ def perspective_rows(im):
     lines=cv2.HoughLinesP(cv2.Canny(sample,50,150),1,np.pi/1800,65,minLineLength=max(120,int(round(sw*.2734375))),maxLineGap=25)
     if lines is None:return None
     bins={}
-    for x,y,u,v in lines[:,0]:
+    for x,y,u,v in lines.reshape(-1,4):
         if abs(u-x)<=sw*0.2604166666666667 or abs(v-y)>=.09*abs(u-x):continue
         yy=(v+y)/2/sh; slope=(v-y)/(u-x)
         bins.setdefault(int(yy*8),[]).append((yy,slope))

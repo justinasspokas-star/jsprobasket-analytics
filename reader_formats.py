@@ -90,7 +90,9 @@ def college_layout(text):
 
 def college_page(text):
     if not college_layout(text):return None
-    if re.search(r'Basketball\s+Box\s+Score\s*\(\s*(?!0:00\s+(?:4th|OT|\d+OT))\d+:\d+',text,re.I):return None
+    clock=re.search(r'Basketball\s+Box\s+Score\s*\(\s*(\d+:\d+)\s+([^)]*)\)',text,re.I)
+    if clock and (clock[1]!='0:00' or not re.fullmatch(r'(?:4th(?:\s+(?:Qtr|Quarter))?|2nd(?:\s+Half)?|OT|\d+\s*OT)',clock[2].strip(),re.I)):return None
+    half=bool(clock and re.fullmatch(r'2nd(?:\s+Half)?',clock[2].strip(),re.I)) or bool(re.search(r'\b1st\s+Half\b.*\b2nd\s+Half\b',text,re.I))
     groups=[];g=None;warnings=[];periods=[]
     for line in text.splitlines():
         line=line.strip()
@@ -108,7 +110,7 @@ def college_page(text):
         elif re.match(r'^F\s*Throw',line,re.I):label='ft'
         if label:
             pairs=[(int(a),int(b)) for a,b in re.findall(r'\b(\d{1,3})\s*[-–/]\s*(\d{1,3})\s+\d+(?:[.,]\d+)?\s*%',line)]
-            if len(pairs)==4 and all(a<=b for a,b in pairs):g['parts'][label]=pairs
+            if len(pairs) in (2,3,4,5,6,7,8) and all(a<=b for a,b in pairs):g['parts'][label]=pairs
             continue
         shot=re.search(r'\s+([0-9OIl|S\]:]{1,4})[.,)]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)
         if not shot:continue
@@ -135,7 +137,7 @@ def college_page(text):
     if len(groups)!=2 or any(len(g['players'])<3 for g in groups):return None
     for g in groups:
         t=g['total'];part=g.pop('parts');tr=g.pop('teamreb');ps=g['players']
-        if all(k in part for k in ('fg','three','ft')):
+        if all(k in part for k in ('fg','three','ft')) and len({len(part[k]) for k in ('fg','three','ft')})==1:
             fg,fa=map(sum,zip(*part['fg']));m3,a3=map(sum,zip(*part['three']));mf,af=map(sum,zip(*part['ft']))
             if 0<=m3<=fg<=fa and m3<=a3<=fa and fg-m3<=fa-a3 and mf<=af and 2*fg+m3+mf==g['score']:
                 derived={'m2':fg-m3,'a2':fa-a3,'m3':m3,'a3':a3,'mf':mf,'af':af,'pts':g['score']}
@@ -158,13 +160,29 @@ def college_page(text):
         else:warnings.append('Roster shooting totals require review: '+g['name'])
         if not t.get('min') and complete and all(p.get('min') for p in ps):t['min']=f"{sum(int(p['min'].split(':')[0]) for p in ps)}:00"
         t['pts']=g['score']
-    qs=list(map(list,zip(*periods))) if len(periods)==2 and all(periods) else []
+    qs=list(map(list,zip(*periods))) if len(periods)==2 and all(periods) and len(periods[0])==len(periods[1]) else []
     if qs and [sum(q[i] for q in qs) for i in range(2)]!=[g['score'] for g in groups]:qs=[]
+    if not qs:
+        lines=text.splitlines()
+        for i,line in enumerate(lines):
+            if not re.search(r'Score\s+by\s+periods',line,re.I):continue
+            for j in range(i+1,min(i+5,len(lines)-1)):
+                rows=[]
+                for g,ln in zip(groups,lines[j:j+2]):
+                    mt=re.match(r'^\s*'+re.escape(g['name'])+r'\s+([\d\s]+)$',ln,re.I)
+                    if not mt:break
+                    nums=list(map(int,mt[1].split()))
+                    if len(nums)<3 or nums[-1]!=g['score'] or sum(nums[:-1])!=g['score']:break
+                    rows.append(nums[:-1])
+                if len(rows)==2 and len(rows[0])==len(rows[1]):
+                    qs=list(map(list,zip(*rows)));break
+            if qs:break
+    if qs and len(qs)==2:half=True
     meta='';date=re.search(r'\b(\d{1,2})/(\d{1,2})/(\d{4})\b',text)
     if date:
         try:meta=datetime.strptime(date[0],'%m/%d/%Y').strftime('%d/%m/%Y')
         except ValueError:pass
-    return {'meta':meta,'quarters':qs,'teams':groups,'warnings':warnings[:25],'importFormat':'college'}
+    return {'meta':meta,'quarters':qs,'teams':groups,'warnings':warnings[:25],'importFormat':'college','periodType':'halves' if half else 'quarters'}
 
 def perspective_rows(im):
     """Estimate changing horizontal row angles across a photographed page."""

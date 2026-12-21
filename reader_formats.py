@@ -111,7 +111,7 @@ def college_page(text):
         elif re.match(r'^3[- ]P',line,re.I):label='three'
         elif re.match(r'^F\s*Throw',line,re.I):label='ft'
         if label:
-            pairs=[(int(a),int(b)) for a,b in re.findall(r'\b(\d{1,3})\s*[-–/]\s*(\d{1,3})\s+\d+(?:[.,]\d+)?\s*%',line)]
+            pairs=[(int(a),int(b)) for a,b in re.findall(r'\b(\d{1,3})\s*[-–/]\s*(\d{1,3})[.,;:]?\s+\d+(?:[.,]\d+)?\s*%',line)]
             if len(pairs) in (2,3,4,5,6,7,8) and all(a<=b for a,b in pairs):g['parts'][label]=pairs
             continue
         shot=re.search(rf'\s+({COL_DIGITS}{{1,3}})[.,)]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+'+COL_PAIR+r'[.,]?\s+(.*)$',line)

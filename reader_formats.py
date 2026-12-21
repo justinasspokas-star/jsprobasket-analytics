@@ -84,7 +84,7 @@ def colnum(s):
     return int(s) if re.fullmatch(r'\d{1,3}',s) else None
 
 # College headers may print the overall and conference records after the score.
-COL_HEADER=re.compile(r'^(.+?)\s+(\d{1,3})\s+[+*•·.:«»©]?\s*\d+\s*[-–]\s*\d+(?:\s*[,;]\s*\d+\s*[-–]\s*\d+)?\s*$')
+COL_HEADER=re.compile(r'^(.+?)\s+(\d{1,3})\s+[+*•·.:«»©¢]?\s*\d+\s*[-–]\s*\d+(?:\s*[,;]\s*\d+\s*[-–]\s*\d+)?\s*$')
 def college_layout(text):
     title=bool(re.search(r'Basketba[lI]{2}\s+Box\s+Score',text,re.I))
     header=bool(re.search(r'FGM\s*[-–_/ ]*A',text,re.I) and re.search(r'3PM\s*[-–_/ ]*A',text,re.I))
@@ -144,7 +144,12 @@ def college_page(text):
         else:
             number=colnum(player[1].replace(chr(92),'1'));p.update(number=number,name=player[2].strip(' *'))
             if not p['name'] or not re.search(r'[A-Za-z]',p['name']):continue
-            if any(x['number']==number for x in g['players']) and number is not None:continue
+            # A blurred jersey number can collide with another player (01/11).
+            # Never discard a differently named player solely for this reason.
+            if any(x['name'].casefold()==p['name'].casefold() for x in g['players']):continue
+            if number is not None and any(x['number']==number for x in g['players']):
+                p['number']=None
+                warnings.append('Verify jersey number: '+p['name'])
             g['players'].append(p)
             if needs_point_check:g['point_checks'].append((p,expected,name,False))
             # The last two columns can fuse into one unreadable OCR token.
@@ -248,7 +253,7 @@ def perspective_rows(im):
     if scale>1:out=cv2.resize(out,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
     return out
 
-def photographed_table_retry(im, scale_up=1.5, remove_rules=False):
+def photographed_table_retry(im, scale_up=1.5, remove_rules=False, illumination=False):
     """Retry a skewed paper table whose top edge is obscured by a dark object."""
     import cv2,numpy as np
     h,w=im.shape
@@ -273,6 +278,18 @@ def photographed_table_retry(im, scale_up=1.5, remove_rules=False):
     if yb-ya<.28 or not .018<=abs(sa)<=.078:return None
     a=round(float(np.clip((sb-sa)/(yb-ya),-.07,.07))*.85,3)
     b=round(float(sa-a*ya+np.clip(sa*.50,-.024,.024)),3)
+    if illumination:
+        # Alternative geometry and local background normalization for photographed
+        # college tables: weaker perspective correction avoids warping small digits.
+        a=round(float(np.clip((sb-sa)/(yb-ya),-.07,.07))*.75,3)
+        b=round(float(sa-a*ya+np.clip(sa*.15,-.012,.012)),3)
+        y,x=np.indices((h,w),dtype=np.float32)
+        out=cv2.remap(im,x,(y+(a*y/h+b)*(x-w/2)).astype(np.float32),cv2.INTER_CUBIC,borderValue=255)
+        top=round(float(np.clip(ya-.025,.035,.115)),3)
+        out=out[int(h*top):int(h*.92),int(w*.015):int(w*.96)]
+        out=cv2.divide(out,cv2.GaussianBlur(out,(0,0),25),scale=240)
+        scale=min(2.,3600/max(out.shape))
+        return cv2.resize(out,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC) if scale>1 else out
     y,x=np.indices((h,w),dtype=np.float32)
     out=cv2.remap(im,x,(y+(a*y/h+b)*(x-w/2)).astype(np.float32),cv2.INTER_CUBIC,borderValue=255)
     top=round(float(np.clip(ya-.037,.035,.115)),2)

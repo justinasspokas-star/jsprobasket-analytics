@@ -274,6 +274,7 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace(b'jsprobasket-v55-game-formats',b'jsprobasket-v60-flexible-college')
             data=data.replace(b'fetch(e.request).catch',b"fetch(e.request,{cache:'no-store'}).catch")
         if name=='index.html':
+            data=data.replace(b"m.minutePrecision=m.importFormat==='college'?'whole':'exact'",b"m.minutePrecision=a.minutePrecision==='exact'?'exact':m.importFormat==='college'?'whole':'exact'")
             data=data.replace(b"rounded:m?.importFormat==='college'||m?.minutePrecision==='whole'",b"rounded:m?.minutePrecision==='whole'||(m?.importFormat==='college'&&m?.minutePrecision!=='exact')")
             data=data.replace(b'window.JSP_NATIVE_READER = false;',b'window.JSP_NATIVE_READER = true;',1)
             data=data.replace(b'SMART RECOGNITION \xc2\xb7 V19',b'SMART RECOGNITION \xc2\xb7 V48.0')

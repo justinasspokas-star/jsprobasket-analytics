@@ -816,7 +816,7 @@ const renderBase16=render;render=function(){renderBase16();if(edition==='pro'&&[
 const langBase16=$('langToggle').onchange;$('langToggle').onchange=e=>{langBase16(e);if(trendDialog16.open)trendPanel16()};home13();if(!$('result').hidden)render();
 /* V17 beta: recognition diagnostics, input integrity, manual source check. */
 const T17=(en,es)=>uiLang==='es'?es:en;
-const betaVersion17='53.0-college-reader';
+const betaVersion17='54.0-original-photo';
 const priorRow17=rowIssues11;
 rowIssues11=function(p){let out=priorRow17(p).filter(k=>k!=='val'||p.val==null);for(let k of fields){if(p[k]!=null&&(!Number.isInteger(p[k])||(!['val','pm'].includes(k)&&p[k]<0)))out.push(k)}return [...new Set(out)]};
 function hardIssues17(m){let issues=[];if(!m||!Array.isArray(m.teams))return ['invalid'];for(let t of m.teams){if(t.score!=null&&(!Number.isInteger(t.score)||t.score<0))issues.push('score');for(let k of totalFields)if(t.total[k]!=null&&(!Number.isInteger(t.total[k])||t.total[k]<0))issues.push('team-count');for(let p of t.players)for(let k of fields)if(p[k]!=null&&(!Number.isInteger(p[k])||(!['val','pm'].includes(k)&&p[k]<0)))issues.push('player-count')}if(m.quarters.some(q=>!Array.isArray(q)||q.length!==2||q.some(v=>!Number.isInteger(v)||v<0)))issues.push('quarter');return [...new Set(issues)]}
@@ -1280,5 +1280,18 @@ function support52(review=false){
 }
 const fail52base=failed19;failed19=function(error,extracted=''){fail52base(error,extracted);const box=$('scanFailure19');const tag=box.querySelector('.tag');if(tag)tag.textContent='SMART RECOGNITION · SUPPORT';box.insertAdjacentHTML('beforeend',support52());if(lastFile19&&/\.(csv|tsv)$/i.test(lastFile19.name||''))$('retry19').onclick=()=>handle(lastFile19)};
 const checks52base=refreshChecks;refreshChecks=function(){checks52base();const box=$('warnings');if(!box)return;box.querySelectorAll('.scan-support52').forEach(n=>n.remove());const r=betaReport17();if(r.flaggedRows>0||r.coherenceAlerts>0||state.teams.some(t=>!Number.isFinite(t.score)||!t.players.length))box.insertAdjacentHTML('beforeend',support52(true))};
+
+
+// Hosted OCR receives the original bytes by default. Cropping/contrast remain explicit alternatives.
+let originalUpload54=null,editedPhoto54=false;
+const clear54=scanClear;scanClear=function(){clear54();originalUpload54=null;editedPhoto54=false};
+const handle54=handle;handle=function(file){if(!file||busy)return;originalUpload54=file.type.startsWith('image/')?file:null;editedPhoto54=false;return handle54(file)};
+const paint54=paintPreview;paintPreview=function(){paint54();if(!window.JSP_NATIVE_READER||!originalUpload54||!$('readPhoto'))return;
+ const read=$('readPhoto'),send=()=>{const f=originalUpload54;if(!f)return;scanClear();radarInit=false;originalHandle(f)};
+ read.textContent=fast18('Scan original photo','Escanear foto original');read.onclick=send;
+ const edited=document.createElement('button');edited.type='button';edited.id='readEdited54';edited.className='secondary';edited.textContent=fast18('Scan adjusted photo','Escanear foto ajustada');
+ edited.onclick=()=>{const c=scanCanvas;if(!c)return;let out=c;try{if(corners&&corners.some((p,i)=>p.some((v,j)=>Math.abs(v-fullCorners()[i][j])>.02)))out=rectify(c,corners)}catch(e){failed19(e);return}out.toBlob(b=>{if(!b)return;scanClear();radarInit=false;originalHandle(new File([b],'adjusted-boxscore.png',{type:'image/png'}))},'image/png')};
+ read.after(edited);
+};
 
 </script><script>if("serviceWorker" in navigator&&location.protocol.startsWith("http")){navigator.serviceWorker.register("./sw.js").catch(()=>{})}</script></body></html>

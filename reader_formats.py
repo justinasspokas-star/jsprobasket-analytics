@@ -90,7 +90,7 @@ def college_layout(text):
     header=bool(re.search(r'FGM\s*[-–_/ ]*A',text,re.I) and re.search(r'3PM\s*[-–_/ ]*A',text,re.I))
     # A title plus quarter shooting breakdowns and two team roster headings is also evidence.
     records=[m for line in text.splitlines() if (m:=COL_HEADER.fullmatch(line.strip())) and re.search(r'[A-Za-z]',m[1])]
-    return (title and (header or (len(records)>=2 and len(re.findall(r'TOTAL\s+FG',text,re.I))>=2))) or (header and len(records)>=2 and bool(re.search(r'Score\s+by\s+periods',text,re.I)))
+    return (title and (header or (len(records)>=2 and len(re.findall(r'TOTAL\s+FG',text,re.I))>=2))) or (header and len(records)>=2 and (bool(re.search(r'Score\s+by\s+periods',text,re.I)) or len(re.findall(r'TOTAL\s+FG',text,re.I))>=2))
 
 def college_page(text):
     if not college_layout(text):return None
@@ -305,7 +305,123 @@ def photographed_table_retry(im, scale_up=1.5, remove_rules=False, illumination=
     scale=min(scale_up,3600/max(out.shape))
     return cv2.resize(out,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC) if scale>1 else out
 
+
+# Official NCAA / StatCrew-style tables: FG, 3P, FT, OR DR TOT, PF FD,
+# TP AS TO ST BS BA +/-; unlike the whole-minute college layout, totals
+# omit the minutes cell. Match the schema, not a particular school.
+NCAA_HEAD=re.compile(r'^(.+?)\s*[-–—]\s*(\d{1,3})\s+Record\s*[:.]?\s*\d+\s*[-–.]\s*\d+',re.I)
+NCAA_KEYS=('oreb','dreb','reb','pf','fd','pts','ast','to','stl','blocks','blocked','pm')
+NCAA_SHOTS=re.compile(r'^\s*'+COL_PAIR+r'\s+'+COL_PAIR+r'\s+'+COL_PAIR+r'(?:\s+(.*))?    # A full match must be parsed as a whole; never append per-quarter rosters.
+    if college_layout(text):
+        matches=[college_page(p) for p in text.split('\f')];matches=[m for m in matches if m]
+        if len(matches)==1:return 'JSP_GAME44 '+json.dumps(matches[0],ensure_ascii=False,separators=(',',':'))+'\n'+text
+        if len(matches)>1:return 'JSP_WARNING44 MULTIPLE\n'+text
+        m=college_page(text)
+        if m:return 'JSP_GAME44 '+json.dumps(m,ensure_ascii=False,separators=(',',':'))+'\n'+text
+    pages=text.split('\f')
+    candidates=[]
+    for p in pages:
+        if not re.search(r'\bTC2P\b',p,re.I):continue
+        totals=re.findall(r'^\s*Totales\s+(\d{1,3}):[0-5]\d\s+(\d+)\b',p,re.M|re.I)
+        if len(totals)==2 and all(int(m)>=200 for m,_ in totals):candidates.append(p)
+    if len(candidates)==1:
+        # Keep non-roster continuation pages only if they contain no additional roster totals.
+        keep=[p for p in pages if p==candidates[0] or not re.search(r'^\s*Totales\s+\d+:\d+',p,re.M|re.I)]
+        return '\n'.join(keep)
+    if len(candidates)>1:return 'JSP_WARNING44 MULTIPLE\n'+text
+    if re.search(r'\bFIBA\s+Box\s*Score\b',text,re.I):
+        m=fiba_page(text)
+        if m:return 'JSP_GAME44 '+json.dumps(m,ensure_ascii=False,separators=(',',':'))+'\n'+text
+        return 'JSP_WARNING44 FIBA_UNVERIFIED\n'+text
+    totals=re.findall(r'^\s*Totales\s+(\d{1,3}):[0-5]\d\s+\d+\b',text,re.M|re.I)
+    if totals and any(int(m)<200 for m in totals):return 'JSP_WARNING44 PARTIAL\n'+text
+    if len(totals)>2:return 'JSP_WARNING44 MULTIPLE\n'+text
+    return text
+
+def deskew(im):
+    """Correct small rotations only when several nearly horizontal lines agree."""
+    import cv2, numpy as np
+    h,w=im.shape
+    scale=min(1,1000/max(h,w))
+    sample=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA) if scale<1 else im
+    edges=cv2.Canny(sample,60,180)
+    lines=cv2.HoughLinesP(edges,1,np.pi/180,threshold=70,minLineLength=max(90,int(sample.shape[1]*.27)),maxLineGap=14)
+    if lines is None:return im
+    angles=[]
+    for x1,y1,x2,y2 in lines[:,0]:
+        angle=math.degrees(math.atan2(y2-y1,x2-x1))
+        angle=(angle+90)%180-90
+        if abs(angle)<=6:angles.append(angle)
+    if len(angles)<5:return im
+    angle=statistics.median(angles)
+    if not .35<=abs(angle)<=5 or sum(abs(x-angle)<=1 for x in angles)<len(angles)*.7:return im
+    mat=cv2.getRotationMatrix2D((w/2,h/2),angle,1)
+    nw=int(h*abs(mat[0,1])+w*abs(mat[0,0]))+4;nh=int(h*abs(mat[0,0])+w*abs(mat[0,1]))+4
+    mat[0,2]+=(nw-w)/2;mat[1,2]+=(nh-h)/2
+    return cv2.warpAffine(im,mat,(nw,nh),flags=cv2.INTER_CUBIC,borderValue=255)
+)
+def ncaa_page(text):
+    if not (re.search(r'\bRecord\s*[:.]',text,re.I) and re.search(r'Shooting\s+By\s+Period|Technical\s+Fouls|Official\s+Basketball\s+Box',text,re.I)):return None
+    groups=[];g=None;warnings=[]
+    for raw in text.splitlines():
+        # Vertical grid strokes often become pipe characters in OCR.
+        line=re.sub(r'[|{}\[\]]',' ',raw).strip()
+        head=NCAA_HEAD.match(line)
+        if head:
+            g={'name':head[1].strip(),'score':int(head[2]),'players':[],'total':{}}
+            groups.append(g);continue
+        if g is None or g['total']:continue
+        tot=re.match(r'^Totals?\b\s*(.*)',line,re.I)
+        player=re.match(r'^(\d{1,2})[.]?\s+(.+?)\s+(\d{1,2}:[0-5]\d)\s*(.*)',line)
+        if not tot and not player:continue
+        row={k:None for k in ('m2','a2','m3','a3','mf','af',*NCAA_KEYS)}
+        row['min']='' if tot else player[3]
+        if player:
+            row.update(number=int(player[1]),name=player[2].strip(' *'))
+            if not re.search(r'[A-Za-zÀ-ÿ]{2}',row['name']):continue
+        rest=tot[1] if tot else player[4]
+        # Side-by-side percentage summaries must not enter the player columns.
+        rest=re.split(r'\b(?:[1234](?:st|nd|rd|th)\s*(?:FG|3P|FT)|GM\s*FG|3PT%|FT%|Dead\s+Ball)\b',rest,1,flags=re.I)[0].strip()
+        shot=NCAA_SHOTS.match(rest)
+        if shot:
+            fg,fa,m3,a3,mf,af=map(colnum,shot.groups()[:6])
+            if None not in (fg,fa,m3,a3,mf,af) and 0<=m3<=fg<=fa and m3<=a3<=fa and fg-m3<=fa-a3 and mf<=af:
+                row.update(m2=fg-m3,a2=fa-a3,m3=m3,a3=a3,mf=mf,af=af)
+            tail=(shot[7] or '').split()
+            # Do not shift later cells into earlier columns if a number is lost.
+            if len(tail)==len(NCAA_KEYS):
+                for k,v in zip(NCAA_KEYS,tail):
+                    row[k]=int(v) if k=='pm' and re.fullmatch(r'[+-]?\d{1,3}',v) else colnum(v)
+        if tot:
+            row['pts']=g['score']
+            g['total']=row
+        else:
+            if any(p['name'].casefold()==row['name'].casefold() for p in g['players']):continue
+            if any(p['number']==row['number'] for p in g['players']):
+                row['number']=None;warnings.append('Verify jersey number: '+row['name'])
+            g['players'].append(row)
+    if len(groups)!=2 or any(len(g['players'])<3 or not g['total'] for g in groups):return None
+    for g in groups:
+        t=g['total'];ps=g['players'];keys=('m2','a2','m3','a3','mf','af')
+        consistent=all(t[k] is not None and all(p[k] is not None for p in ps) and sum(p[k] for p in ps)==t[k] for k in keys)
+        expected=lambda p:2*p['m2']+3*p['m3']+p['mf']
+        if consistent and sum(map(expected,ps))==g['score']:
+            for p in ps:
+                if p['pts']!=expected(p):p['pts']=expected(p)
+        else:
+            warnings.append('Roster shooting totals require review: '+g['name'])
+        for p in ps:
+            if any(p[k] is None for k in keys) or (p['pts'] is not None and all(p[k] is not None for k in keys) and p['pts']!=expected(p)):
+                warnings.append('Review shooting cells: '+p['name'])
+        # Missing total minutes are intentionally left blank, not fabricated.
+    # NCAA documents commonly identify halves in the right-hand summary.
+    half=bool(re.search(r'\b2nd\s*(?:FG|Half|3P)',text,re.I) and not re.search(r'\b4th\s*(?:FG|Qtr|Quarter)',text,re.I))
+    return {'meta':'','quarters':[],'teams':groups,'warnings':warnings[:25],'importFormat':'college','minutePrecision':'exact','periodType':'halves' if half else 'quarters'}
+
 def normalize_document(text):
+    ncaa=[m for p in text.split('\f') if (m:=ncaa_page(p))]
+    if len(ncaa)==1:return 'JSP_GAME44 '+json.dumps(ncaa[0],ensure_ascii=False,separators=(',',':'))+'\n'+text
+    if len(ncaa)>1:return 'JSP_WARNING44 MULTIPLE\n'+text
     # A full match must be parsed as a whole; never append per-quarter rosters.
     if college_layout(text):
         matches=[college_page(p) for p in text.split('\f')];matches=[m for m in matches if m]

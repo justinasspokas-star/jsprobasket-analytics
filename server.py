@@ -5,7 +5,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from reader_guard import MAX_BYTES, MAX_OUTPUT, READER_SECONDS, Rejected, Limiter, client_key, read_length, read_body, validate_file, prepare_image
-from reader_formats import normalize_document, deskew
+from reader_formats import normalize_document, deskew, perspective_rows
 ROOT=Path(__file__).resolve().parent
 MAX=MAX_BYTES
 SLOTS=threading.BoundedSemaphore(1)
@@ -46,6 +46,11 @@ def ocr_candidate_rank(text):
     if normalized.startswith('JSP_GAME44 '):
         try:
             model=json.loads(normalized.split('\n',1)[0][11:])
+            if model.get('importFormat')=='college':
+                teams=model['teams']
+                keys=('m2','a2','m3','a3','mf','af')
+                complete=all(all(t['total'].get(k) is not None and all(p.get(k) is not None for p in t['players']) and sum(p[k] for p in t['players'])==t['total'][k] for k in keys) and all(p.get('pts') is not None for p in t['players']) and sum(p['pts'] for p in t['players'])==t['score'] for t in teams)
+                return (3 if complete else 2,sum(len(t['players']) for t in teams),sum(v is not None for t in teams for p in t['players'] for v in p.values()))
             return (3,sum(len(t['players']) for t in model['teams']),0)
         except (ValueError,KeyError,TypeError):return (0,0,0)
     if normalized.startswith('JSP_WARNING44 '):return (0,0,0)
@@ -75,11 +80,21 @@ def photo_ocr(path):
     scale=min(1,3600/max(w,h))
     if scale<1: im=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
     cv2.setNumThreads(1)
+    perspective_candidate=None
+    started=time.monotonic()
+    try:
+        corrected=perspective_rows(im)
+        if corrected is not None:
+            corrected_path=path.parent/(path.stem+'-perspective.png')
+            cv2.imwrite(str(corrected_path),corrected)
+            perspective_candidate=run(['tesseract',str(corrected_path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],26)
+            if ocr_candidate_rank(perspective_candidate)[0]>=3:return perspective_candidate
+    except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
+        pass
     im=deskew(im)
     normalized=path.parent/(path.stem+'-normalized.png');cv2.imwrite(str(normalized),im);path=normalized
     h,w=im.shape
     # Prefer the grid-aware reader for FEB screenshots; bound its wall-clock budget.
-    started=time.monotonic()
     def grid_run(args, timeout=40):
         left=65-(time.monotonic()-started)
         if left<=0:raise subprocess.TimeoutExpired(args,65)
@@ -99,7 +114,7 @@ def photo_ocr(path):
     if cv2.countNonZero(horiz)>w*4 and cv2.countNonZero(vert)>h:
         bw=cv2.bitwise_and(bw,cv2.bitwise_not(cv2.bitwise_or(horiz,vert)))
         cleaned=path.parent/(path.stem+'-clean.png');cv2.imwrite(str(cleaned),cv2.bitwise_not(bw));path=cleaned
-    candidates=[grid_candidate] if grid_candidate else []
+    candidates=[c for c in (perspective_candidate,grid_candidate) if c]
     try:
         candidates.append(run(['tesseract',str(path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],max(8,min(24,70-int(time.monotonic()-started)))))
     except (subprocess.TimeoutExpired,ValueError):
@@ -162,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'48.0','max_upload_mb':20})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'53.0','max_upload_mb':20})
         routes={'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()

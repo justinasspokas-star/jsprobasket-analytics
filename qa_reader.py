@@ -127,6 +127,12 @@ class ReleaseChecks(unittest.TestCase):
         self.assertIsNotNone(decoded)
         self.assertEqual([len(t['players']) for t in decoded['teams']],[5,5])
         self.assertEqual(decoded['teams'][0]['players'][0]['min'],'40:00')
+        halves=txt.replace('0:00 4th','0:00 2nd Half')+'\nScore by periods\n1st 2nd Total\nTeam A 14 16 30\nTeam B 13 17 30'
+        mh=college_page(halves)
+        self.assertIsNotNone(mh)
+        self.assertEqual(mh['periodType'],'halves')
+        self.assertEqual(mh['quarters'],[[14,13],[16,17]])
+        self.assertEqual(m['periodType'],'quarters')
         self.assertIsNone(college_page(txt.replace('0:00 4th','5:00 3rd')))
         self.assertTrue(normalize_document(txt+'\f'+txt).startswith('JSP_WARNING44 MULTIPLE'))
 

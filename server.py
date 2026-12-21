@@ -78,7 +78,7 @@ def ocr_candidate_rank(text):
         return (3 if matched and not bad else 2,valid,-bad)
     return (1 if valid else 0,valid,-bad)
 
-def photo_ocr(path, original_jpeg=None):
+def photo_ocr(path, original_jpeg=None, source_image=None):
     # Remove printed table borders only when long horizontal AND vertical rules exist.
     # Keeps original file unmodified; no guessing or filling missing cells.
     import cv2
@@ -108,6 +108,27 @@ def photo_ocr(path, original_jpeg=None):
         prepare_image(original_jpeg,native_path,native_luma=True)
         native=cv2.imread(str(native_path),cv2.IMREAD_GRAYSCALE)
         if native is not None:paper_im=native
+    if source_image is not None and getattr(CLOCK,'deadline',started+READER_SECONDS)-time.monotonic()>25:
+        # Preserve color contrast before converting raster exports to grayscale.
+        # Only photographed tables with the expected paper geometry use this retry.
+        from PIL import Image, ImageOps, ImageEnhance
+        import io, numpy as np
+        try:
+            with Image.open(io.BytesIO(source_image)) as img:
+                rgb=ImageOps.exif_transpose(img)
+                rgb.thumbnail((3600,3600),Image.Resampling.LANCZOS)
+                rgba=rgb.convert('RGBA')
+                base=Image.new('RGBA',rgba.size,'white')
+                base.alpha_composite(rgba)
+                contrast=np.asarray(ImageEnhance.Contrast(base.convert('RGB')).enhance(1.45).convert('L'))
+            improved=photographed_table_retry(contrast,1.5,False)
+            if improved is not None:
+                retry_path=path.parent/(path.stem+'-paper-contrast.png')
+                cv2.imwrite(str(retry_path),improved)
+                candidate=run(['tesseract',str(retry_path),'stdout','-l','eng','--psm','6','-c','preserve_interword_spaces=1'],20)
+                if ocr_candidate_rank(candidate)[0]>=3:return candidate
+        except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
+            pass
     for scale,wide in ((1.75,False),(1.5,False),(1.8,True)):
         left=getattr(CLOCK,'deadline',started+READER_SECONDS)-time.monotonic()
         if left<12:break
@@ -189,7 +210,7 @@ def recognize(data,ctype):
             if len(raw.encode('utf-8'))>MAX_OUTPUT:raise ValueError('Extracted document is too large.')
             return {'text':normalize_document(raw),'method':'ocr' if used_ocr else 'digital_pdf'}
         path=folder/'image.png';prepare_image(data,path)
-        return {'text':normalize_document(photo_ocr(path, data if kind=='jpeg' else None)),'method':'ocr'}
+        return {'text':normalize_document(photo_ocr(path, data if kind=='jpeg' else None, data if kind in ('png','webp') else None)),'method':'ocr'}
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
@@ -210,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'55.5','max_upload_mb':20})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'55.6','max_upload_mb':20})
         routes={'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()

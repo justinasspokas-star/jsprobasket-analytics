@@ -298,13 +298,13 @@ def perspective_rows(im):
     import cv2,numpy as np
     h,w=im.shape
     scale=min(1,1024/max(h,w))
-    sample=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+    sample=cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_LINEAR)
     sh,sw=sample.shape
-    lines=cv2.HoughLinesP(cv2.Canny(sample,50,150),1,np.pi/1800,65,minLineLength=max(120,int(sw*.273)),maxLineGap=25)
+    lines=cv2.HoughLinesP(cv2.Canny(sample,50,150),1,np.pi/1800,65,minLineLength=max(120,int(round(sw*.2734375))),maxLineGap=25)
     if lines is None:return None
     bins={}
     for x,y,u,v in lines[:,0]:
-        if abs(u-x)<sw*.26 or abs(v-y)>=.09*abs(u-x):continue
+        if abs(u-x)<=sw*0.2604166666666667 or abs(v-y)>=.09*abs(u-x):continue
         yy=(v+y)/2/sh; slope=(v-y)/(u-x)
         bins.setdefault(int(yy*8),[]).append((yy,slope))
     b=np.array([np.median(v,axis=0) for v in bins.values() if len(v)>=2])

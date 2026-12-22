@@ -1353,4 +1353,71 @@ const review55base=renderReview;renderReview=function(){review55base();competiti
  };
 })();
 
+
+;(function(){
+ const auditV2=function auditV2(game){
+ const out={errors:[],review:[],unverified:[]},err=m=>out.errors.push(m),rev=m=>out.review.push(m),unv=m=>out.unverified.push(m);
+ const missing=v=>v==null||v==='',counts=['oreb','dreb','reb','ast','stl','blk','to','pf','pts'],shots=['fg','tp','ft'],teamCounts=new Set(['oreb','dreb','reb','to','pf']);
+ const count=(v,w)=>{if(missing(v))return null;if(Number.isInteger(v)&&v>=0)return v;err(w+': invalid count');return null};
+ const shot=(v,w)=>{if(missing(v))return null;if(!Array.isArray(v)||v.length!==2){err(w+': invalid shooting pair');return null}const a=v.map(x=>count(x,w));if(a.every(x=>x!=null)&&a[0]>a[1])err(w+': made > attempted');return a};
+ const min=(v,w)=>{if(missing(v))return null;if(Number.isInteger(v)&&v>=0)return {n:v,rounded:true};const a=typeof v==='string'&&/^(\d{1,3}):([0-5]\d)$/.exec(v);if(a)return {n:+a[1]+a[2]/60,rounded:false};err(w+': invalid minutes');return null};
+ const row=(r,w)=>{const a={};for(const k of counts)a[k]=count(r?.[k],w+' '+k);for(const k of shots)a[k]=shot(r?.[k],w+' '+k);a.min=min(r?.min,w);a.pm=missing(r?.pm)?null:Number.isInteger(r.pm)?r.pm:(err(w+': invalid +/-'),null);return a};
+ const sum=(parts,total,w,allowTeam=false)=>{const known=parts.reduce((a,b)=>a+(b??0),0),gap=parts.some(x=>x==null);if(total==null)unv(w+': total missing');else if(known>total)err(w+': '+known+' > '+total);else if(gap||allowTeam&&known<total)unv(w+': missing rows or team credits');else if(known!==total)err(w+': '+known+' != '+total)};
+ if(!Array.isArray(game?.teams)||game.teams.length!==2){err('Expected two teams');return out}
+ const format=game.format,reg=format?.n,len=format?.len,formatKnown=[2,4].includes(reg)&&Number.isFinite(len)&&len>0,cumulative=[];
+ if(!formatKnown)unv('Game format unknown');
+ game.teams.forEach((t,ti)=>{
+  const name=t.name||'Team '+(ti+1),players=Array.isArray(t.players)?t.players:[],score=count(t.score,name+' score'),tot=row(t.totals,name+' totals');
+  if(!players.length){err(name+': no player rows');return}
+  const numbers=new Set();players.forEach(p=>{if(!missing(p.no)){const k=String(p.no);if(numbers.has(k))rev(name+': duplicate jersey '+k);numbers.add(k)}});
+  const rows=players.map((p,i)=>row(p,name+' #'+(p.no??i+1))),team=t.teamRow?row(t.teamRow,name+' team row'):null;
+  [...rows,tot].forEach((r,i)=>{
+   const w=name+' '+(i===rows.length?'totals':'#'+(players[i].no??i+1)),made=[r.fg?.[0],r.tp?.[0],r.ft?.[0]];
+   if(made.every(x=>x!=null)&&r.pts!=null){if(r.pts!==2*made[0]+made[1]+made[2])err(w+': points do not match shooting')}else unv(w+': points formula not verified');
+   for(const j of [0,1])if(r.tp?.[j]!=null&&r.fg?.[j]!=null&&r.tp[j]>r.fg[j])err(w+': 3PT exceeds FG');
+   if([r.oreb,r.dreb,r.reb].every(x=>x!=null)){if(r.oreb+r.dreb!==r.reb)err(w+': rebounds do not add up')}else unv(w+': rebound formula not verified');
+  });
+  const parts=(get,k)=>{const a=rows.map(get);if(team&&teamCounts.has(k))a.push(get(team));return a.map(x=>x??null)};
+  for(const k of counts)sum(parts(r=>r[k],k),tot[k],name+' '+k,teamCounts.has(k)&&!team);
+  for(const k of shots)for(const j of [0,1]){sum(parts(r=>r[k]?.[j],k),tot[k]?.[j]??null,name+' '+k+' '+(j?'attempted':'made'));if(Array.isArray(t.periodShooting?.[k]))sum(t.periodShooting[k].map(p=>count(p?.[j],name+' period '+k)),tot[k]?.[j]??null,name+' '+k+' by period')}
+  if(score==null||tot.pts==null)unv(name+': printed final score not fully verified');else if(score!==tot.pts)err(name+': totals points != score');
+  let ot=null;
+  if(!Array.isArray(t.periods)||!t.periods.length)unv(name+': period scores missing');else{const ps=t.periods.map(p=>count(p,name+' period score'));sum(ps,score,name+' period scores');if(formatKnown){if(ps.length<reg)unv(name+': fewer periods than regulation');else{ot=ps.length-reg;let a=0;cumulative[ti]=ps.map(p=>a=p==null||a==null?null:a+p)}}}
+  if(!tot.min)unv(name+': printed total minutes missing');
+  if(ot!=null&&formatKnown){
+   const duration=reg*len+5*ot,expected=5*duration,times=rows.map(r=>r.min),rounded=times.some(x=>x?.rounded),bound=times.length*(rounded?.5:1/60);
+   times.forEach((m,i)=>{if(m&&m.n>duration+(m.rounded?.5:0))err(name+' row '+(i+1)+': minutes exceed game duration')});
+   if(tot.min&&Math.abs(tot.min.n-expected)>Math.max(1/60,rounded?bound:1/60))err(name+': printed team minutes inconsistent with game duration');
+   if(times.some(x=>x==null))unv(name+': player minutes missing');else{const n=times.reduce((a,b)=>a+b.n,0);if(Math.abs(n-expected)>bound+.001)err(name+': player minutes '+n.toFixed(2)+' != '+expected);else if(Math.abs(n-expected)>.001||tot.min&&Math.abs(n-tot.min.n)>.001)rev(name+': review minute rounding')}
+  }
+  const pm=rows.map(r=>r.pm),other=game.teams[1-ti];
+  if(pm.every(x=>x!=null)&&score!=null&&Number.isInteger(other?.score)&&pm.reduce((a,b)=>a+b,0)!==5*(score-other.score))err(name+': +/- sum != 5 × margin');
+ });
+ const [a,b]=cumulative;
+ if(a&&b){if(a.length!==b.length)err('Teams have different period counts');else{for(let i=reg-1;i<a.length-1;i++)if(a[i]!=null&&b[i]!=null&&a[i]!==b[i])err('Overtime follows a period that was not tied');if(a.length>reg&&a.at(-1)!=null&&a.at(-1)===b.at(-1))err('Game ends tied after overtime')}}
+ return out;
+};
+ const adaptV2=function adaptV2(m,f){
+ const pair=(a,b)=>a==null&&b==null?null:[a??null,b??null],add=(a,b)=>a==null||b==null?null:a+b;
+ const row=r=>{r=r||{};let min=r.min??null;if(f.rounded&&typeof min==='string'&&/^\d+:00$/.test(min))min=Number(min.split(':')[0]);return {no:r.number??r.no??null,min,fg:pair(add(r.m2,r.m3),add(r.a2,r.a3)),tp:pair(r.m3,r.a3),ft:pair(r.mf,r.af),oreb:r.oreb??null,dreb:r.dreb??null,reb:r.reb??null,ast:r.ast??null,stl:r.stl??null,blk:r.blocks??r.blk??null,to:r.to??null,pf:r.pf??null,pts:r.pts??null,pm:r.pm??null}};
+ return {format:f,teams:m.teams.map((t,i)=>({name:t.name,score:t.score,players:(t.players||[]).map(row),totals:row(t.total),teamRow:t.teamRow?row(t.teamRow):null,periods:(m.quarters||[]).map(q=>q[i])}))};
+};
+ function paintV2(){
+  if(!state||!Array.isArray(state.teams))return;
+  const box=document.getElementById('warnings');if(!box)return;
+  box.querySelector('#validationV2Preview')?.remove();
+  const en=document.documentElement.lang!=='es',t=(a,b)=>en?a:b;
+  try{
+   const r=auditV2(adaptV2(state,format55(state)));
+   const node=document.createElement('details');node.id='validationV2Preview';node.className='card';node.style.marginTop='12px';
+   const summary=document.createElement('summary');summary.style.cursor='pointer';summary.style.fontWeight='750';summary.textContent=t('Validation V2 · ','Validación V2 · ')+r.errors.length+t(' errors, ',' errores, ')+r.review.length+t(' review, ',' revisiones, ')+r.unverified.length+t(' unverified',' sin verificar');node.append(summary);
+   const p=document.createElement('p');p.className='caption2';p.textContent=t('Additional statistical checks (beta). This does not measure OCR accuracy. Missing fields are not treated as zero.','Comprobaciones estadísticas adicionales (beta). No miden la precisión OCR. Los campos ausentes no se interpretan como cero.');node.append(p);
+   for(const [k,l] of [['errors',t('Inconsistencies','Inconsistencias')],['review',t('Review','Revisar')],['unverified',t('Not verified','Sin verificar')]]){if(!r[k].length)continue;const d=document.createElement('details');d.open=k==='errors';const s=document.createElement('summary');s.textContent=l+' ('+r[k].length+')';d.append(s);const ul=document.createElement('ul');for(const issue of r[k]){const li=document.createElement('li');li.textContent=issue;ul.append(li)}d.append(ul);node.append(d)}box.append(node)
+  }catch(e){const p=document.createElement('p');p.id='validationV2Preview';p.className='notice';p.textContent=t('Additional validation unavailable. Continue with the existing source review.','Validación adicional no disponible. Continúa con la revisión original.');box.append(p)}
+ }
+ const prior=refreshChecks;refreshChecks=function(){const r=prior.apply(this,arguments);paintV2();return r};
+ document.getElementById('review')?.addEventListener('input',()=>queueMicrotask(paintV2));
+ document.getElementById('review')?.addEventListener('change',()=>queueMicrotask(paintV2));
+})();
+
 </script><script>if("serviceWorker" in navigator&&location.protocol.startsWith("http")){navigator.serviceWorker.register("./sw.js").catch(()=>{})}</script></body></html>

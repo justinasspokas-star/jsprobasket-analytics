@@ -323,11 +323,11 @@ def photographed_table_retry(im, scale_up=1.5, remove_rules=False, illumination=
     return cv2.resize(out,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC) if scale>1 else out
 
 # NCAA official tables: FG, 3P, FT, OR DR TOT, PF FD, TP AS TO ST BS BA +/-.
-NCAA_HEAD=re.compile(r'^(.+?)\s*[-–—]\s*(\d{1,3})\s+Record\s*[:.]?\s*\d+\s*[-–.]\s*\d+',re.I)
+NCAA_HEAD=re.compile(r'^(.+?)\s*[-–—]\s*(\d{1,3})\s+Record\b',re.I)
 NCAA_KEYS=('oreb','dreb','reb','pf','fd','pts','ast','to','stl','blocks','blocked','pm')
 NCAA_SHOTS=re.compile(r'^\s*'+COL_PAIR+r'\s+'+COL_PAIR+r'\s+'+COL_PAIR+r'(?:\s+(.*))?$')
 def ncaa_page(text):
-    if not (re.search(r'\bRecord\s*[:.]',text,re.I) and re.search(r'Shooting\s+By\s+Period|Technical\s+Fouls|Official\s+Basketball\s+Box',text,re.I)):return None
+    if not (re.search(r'\bRecord\b',text,re.I) and re.search(r'Shooting\s+By\s+Period|Technical\s+Fouls|Official\s+Basketball\s+Box',text,re.I)):return None
     groups=[];g=None;warnings=[]
     for raw in text.splitlines():
         # Vertical grid strokes often become pipe characters in OCR.
@@ -366,9 +366,13 @@ def ncaa_page(text):
             if any(p['number']==row['number'] for p in g['players']):
                 row['number']=None;warnings.append('Verify jersey number: '+row['name'])
             g['players'].append(row)
-    if len(groups)!=2 or any(len(g['players'])<3 or not g['total'] for g in groups):return None
+    if len(groups)!=2 or any(not g['players'] for g in groups) or sum(len(g['players']) for g in groups)<4:return None
+    partial=any(len(g['players'])<3 or not g['total'] for g in groups)
     for g in groups:
         t=g['total'];ps=g['players'];keys=('m2','a2','m3','a3','mf','af')
+        if not t:
+            warnings.append('Printed team totals unreadable: '+g['name'])
+            continue
         consistent=all(t[k] is not None and all(p[k] is not None for p in ps) and sum(p[k] for p in ps)==t[k] for k in keys)
         expected=lambda p:2*p['m2']+3*p['m3']+p['mf']
         if consistent and sum(map(expected,ps))==g['score']:
@@ -382,7 +386,7 @@ def ncaa_page(text):
         # Missing total minutes are intentionally left blank, not fabricated.
     # NCAA documents commonly identify halves in the right-hand summary.
     half=bool(re.search(r'\b2nd\s*(?:FG|Half|3P)|\b1st\s+2nd\s+TOT\b',text,re.I) and not re.search(r'\b4th\s*(?:FG|Qtr|Quarter)',text,re.I))
-    return {'meta':'','quarters':[],'teams':groups,'warnings':warnings[:25],'importFormat':'college','minutePrecision':'exact','periodType':'halves' if half else 'quarters'}
+    return {'meta':'','quarters':[],'teams':groups,'warnings':warnings[:25],'importFormat':'college','minutePrecision':'exact','periodType':'halves' if half else 'quarters','partialReview':partial}
 
 def normalize_document(text):
     ncaa=[m for p in text.split('\f') if (m:=ncaa_page(p))]

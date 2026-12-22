@@ -100,6 +100,21 @@ def photo_ocr(path, original_jpeg=None, source_image=None):
     except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
         pass
     table_candidates=[]
+    # NCAA cell reader: preserve the position of each numeric cell instead of
+    # guessing offsets after OCR joins adjacent values. Keep it as a fallback.
+    try:
+        from reader_ncaa_grid import ncaa_grid
+        def ncaa_run(args, timeout=18):
+            left=35-(time.monotonic()-started)
+            if left<=0:raise subprocess.TimeoutExpired(args,35)
+            return run(args,max(1,min(timeout,left)))
+        model=ncaa_grid(deskew(im),path.parent,ncaa_run,perspective_candidate or '')
+        if model:
+            candidate='JSP_GAME44 '+json.dumps(model,ensure_ascii=False,separators=(',',':'))
+            table_candidates.append(candidate)
+            if ocr_candidate_rank(candidate)[0]>=3:return candidate
+    except (subprocess.TimeoutExpired,ValueError,OSError,cv2.error):
+        pass
     # Alternative photographed-table pass, budgeted separately from general/grid OCR.
     paper_im=im
     if original_jpeg is not None:
@@ -266,12 +281,12 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'56.0','max_upload_mb':20})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'62.0-ncaa-grid','max_upload_mb':20})
         routes={'/scan':('index.html','text/html; charset=utf-8'),'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()
         if name=='sw.js':
-            data=data.replace(b'jsprobasket-v55-game-formats',b'jsprobasket-v60-flexible-college')
+            data=data.replace(b'jsprobasket-v55-game-formats',b'jsprobasket-v62-ncaa-grid')
             data=data.replace(b'fetch(e.request).catch',b"fetch(e.request,{cache:'no-store'}).catch")
         if name=='index.html':
             data=data.replace(b"m.minutePrecision=m.importFormat==='college'?'whole':'exact'",b"m.minutePrecision=a.minutePrecision==='exact'?'exact':m.importFormat==='college'?'whole':'exact'")
@@ -306,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
             data=read_body(self,n)
             self.connection.settimeout(10)
             CLOCK.deadline=time.monotonic()+READER_SECONDS
-            result=recognize(data,ctype);result['reader']='56.0';self.reply(200,result)
+            result=recognize(data,ctype);result['reader']='62.0-ncaa-grid';self.reply(200,result)
         except Rejected as e:self.reply(e.status,{'error':str(e)})
         except subprocess.TimeoutExpired:self.reply(504,{'error':'Recognition took too long. Try one clear page or a digital PDF.'})
         except (ValueError,OSError) as e:self.reply(422,{'error':str(e) if isinstance(e,ValueError) else 'Document could not be processed.'})

@@ -1,13 +1,12 @@
 {
   "id": "./",
-  "name": "JSProBasket Prediction Center",
+  "name": "JSProBasket Visual Box Score",
   "short_name": "JSProBasket",
-  "start_url": "./",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0b141a",
-  "theme_color": "#0b141a",
-  "lang": "es",
+  "background_color": "#101c30",
+  "theme_color": "#101c30",
   "icons": [
     {
       "src": "icon-192.png",
@@ -21,5 +20,6 @@
       "type": "image/png",
       "purpose": "any"
     }
-  ]
+  ],
+  "lang": "en"
 }

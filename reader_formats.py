@@ -425,7 +425,7 @@ def deskew(im):
     lines=cv2.HoughLinesP(edges,1,np.pi/180,threshold=70,minLineLength=max(90,int(sample.shape[1]*.27)),maxLineGap=14)
     if lines is None:return im
     angles=[]
-    for x1,y1,x2,y2 in lines[:,0]:
+    for x1,y1,x2,y2 in lines.reshape(-1,4):
         angle=math.degrees(math.atan2(y2-y1,x2-x1))
         angle=(angle+90)%180-90
         if abs(angle)<=6:angles.append(angle)

@@ -1,4 +1,5 @@
 """Same-origin reader for JSProBasket. Uploaded documents are temporary only."""
+import reader_universal
 import os, json, re, subprocess, tempfile, threading, time, gzip
 from functools import lru_cache
 from pathlib import Path
@@ -7,6 +8,8 @@ from urllib.parse import urlsplit
 from reader_guard import MAX_BYTES, MAX_OUTPUT, READER_SECONDS, Rejected, Limiter, client_key, read_length, read_body, validate_file, prepare_image
 from reader_formats import normalize_document, deskew, perspective_rows, photographed_table_retry
 ROOT=Path(__file__).resolve().parent
+BUILD='60-free-memory'
+COMMIT=os.getenv('RENDER_GIT_COMMIT','local')[:7]
 MAX=MAX_BYTES
 SLOTS=threading.BoundedSemaphore(1)
 LIMITER=Limiter()
@@ -217,6 +220,15 @@ def photo_ocr(path, original_jpeg=None, source_image=None):
         except (subprocess.TimeoutExpired,ValueError):pass
     return best
 
+def fallback(text,get_words):
+    """Run the universal reader only when no existing reader found rows."""
+    if text.startswith(('JSP_GAME44 ','JSP_WARNING44 PARTIAL','JSP_WARNING44 MULTIPLE')) or ocr_candidate_rank(text)[0]>0:return text
+    try:return reader_universal.apply(text,get_words()) or text
+    except (subprocess.TimeoutExpired,ValueError,OSError,KeyError):return text
+
+def image_words(path,page=0):
+    return reader_universal.tsv_words(run(['tesseract',str(path),'stdout','-l','eng+spa','--psm','6','tsv'],20),page)
+
 def recognize(data,ctype):
     with tempfile.TemporaryDirectory(prefix='jsp-') as td:
         folder=Path(td)
@@ -243,9 +255,17 @@ def recognize(data,ctype):
                 texts[i-1]=photo_ocr(stem.with_suffix('.png'));used_ocr+=1
             raw='\f'.join(texts)
             if len(raw.encode('utf-8'))>MAX_OUTPUT:raise ValueError('Extracted document is too large.')
-            return {'text':normalize_document(raw),'method':'ocr' if used_ocr else 'digital_pdf'}
+            def words():
+                if not used_ocr:return reader_universal.pdf_words(run(['pdftotext','-bbox',str(path),'-'],12))
+                return [w for i in scanned[:2] if (folder/f'page{i}.png').exists() for w in image_words(folder/f'page{i}.png',i)]
+            return {'text':fallback(normalize_document(raw),words),'method':'ocr' if used_ocr else 'digital_pdf'}
         path=folder/'image.png';prepare_image(data,path)
-        return {'text':normalize_document(photo_ocr(path, data if kind=='jpeg' else None, data)),'method':'ocr'}
+        try:
+            model=json.loads(run(['python3',str(ROOT/'ncaa_photo.py'),str(path)],75))
+            if model:return {'text':'JSP_GAME44 '+json.dumps(model,ensure_ascii=False),'method':'ocr'}
+        except Exception:pass  # previous readers still run
+        text=normalize_document(photo_ocr(path, data if kind=='jpeg' else None, data))
+        return {'text':fallback(text,lambda:image_words(path)),'method':'ocr'}
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
@@ -266,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
-        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'56.0','max_upload_mb':20})
+        if route=='/api/health':return self.reply(200,{'ok':True,'reader':'56.0','build':BUILD,'commit':COMMIT,'max_upload_mb':20})
         routes={'/scan':('index.html','text/html; charset=utf-8'),'/':('index.html','text/html; charset=utf-8'),'/index.html':('index.html','text/html; charset=utf-8'),'/sw.js':('sw.js','application/javascript'),'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')}
         if route not in routes:return self.reply(404,{'error':'Not found'})
         name,ctype=routes[route];data=(ROOT/name).read_bytes()
@@ -284,6 +304,9 @@ class Handler(BaseHTTPRequestHandler):
             patch="<script>\n(function(){\nconst priorParse=parse;\nparse=function(text){\nconst partial=[],clean=String(text).split('\\n').filter(line=>{\nif(!line.startsWith('JSP_PARTIAL '))return true;\ntry{partial.push(JSON.parse(line.slice(12)))}catch(e){}return false\n}).join('\\n');\nconst m=priorParse(clean);\nfor(const p of partial){\nconst t=m.teams[p.team];\nif(!t||!p.name||t.players.some(x=>(p.number!=null&&x.number===p.number)||x.name===p.name))continue;\ndelete p.team;t.players.push(p);\nm.warnings.push(fast18('Incomplete OCR row — review: ','Fila OCR incompleta — revisar: ')+p.name)\n}\nreturn m;\n};\nconst priorIssues=rowIssues11;\nrowIssues11=function(p){\nconst out=priorIssues(p);\nfor(const k of ['m2','a2','m3','a3','mf','af','oreb','dreb','reb'])if(p[k]==null)out.push(k);\nif(['oreb','dreb','reb'].every(k=>Number.isFinite(p[k]))&&p.oreb+p.dreb!==p.reb)out.push('oreb','dreb','reb');\nreturn [...new Set(out)];\n};\nconst priorChecks23=refreshChecks;\nrefreshChecks=function(){\npriorChecks23();\nfor(const t of state.teams){\nfor(const [k,label] of [['m2','2PM'],['a2','2PA'],['m3','3PM'],['a3','3PA'],['mf','FTM'],['af','FTA']]){\nif(!Number.isFinite(t.total[k])||!t.players.length||!t.players.every(p=>Number.isFinite(p[k])))continue;\nconst sum=t.players.reduce((n,p)=>n+p[k],0);\nif(sum===t.total[k])continue;\nconst message=fast18('Player sum: ','Suma de jugadores: ')+sum+' · '+fast18('Printed team total: ','Total del acta: ')+t.total[k]+' · '+fast18('Review this shooting column against the source.','Comprueba esta columna de tiros con el original.');\n$('warnings').insertAdjacentHTML('beforeend','<div class=\"notice\"><strong>'+esc(t.name)+' · '+label+'</strong><p>'+esc(message)+'</p></div>');\n}\n}\n};\n\n})();\n</script>".encode('utf-8')
             # Insert only before the actual closing body, not HTML in a JS string.
             end=data.rfind(b'</body>')
+            if end>=0:
+                tag=f'<p style="text-align:center;font-size:11px;opacity:.6">Build {BUILD} · {COMMIT}</p>'.encode()
+                data=data[:end]+tag+data[end:];end+=len(tag)
             if end>=0:
                 scan_ui="<script>\n(function(){\n\"use strict\";\nconst originalFor=new WeakMap();\nlet current=null, firstCanvas=null, initialFile=null, firstCorners=null;\nconst renderPhoto=paintPreview;\npaintPreview=function(){\n  renderPhoto();\n  const file=originalUpload54, edited=$('readEdited54'), main=$('readPhoto');\n  if(!file||!edited||!main)return;\n  if(file!==initialFile||!firstCanvas){initialFile=file;firstCanvas=scanCanvas;firstCorners=corners?.map(p=>p.slice());}\n  const pointsChanged=()=>!!(corners&&corners.some((p,i)=>p.some((v,j)=>Math.abs(v-fullCorners()[i][j])>.02)));\n  const changed=()=>scanCanvas!==firstCanvas||!!(corners&&firstCorners&&corners.some((p,i)=>p.some((v,j)=>Math.abs(v-firstCorners[i][j])>.002)));\n  const reset=$('resetPhoto');\n  if(reset){const old=reset.onclick;reset.onclick=function(e){initialFile=null;return old?.call(this,e);};}\n  // Preserve the actual file, even if the second button is clicked without edits.\n  edited.onclick=()=>{\n    if(!changed()){main.click();return;}\n    let c=scanCanvas;\n    try{if(pointsChanged())c=rectify(c,corners);}\n    catch(e){failed19(e);return;}\n    c.toBlob(b=>{\n      if(!b||file!==originalUpload54||busy)return;\n      const copy=new File([b],'adjusted-boxscore.png',{type:'image/png'});\n      originalFor.set(copy,file);\n      scanClear();radarInit=false;originalHandle(copy);\n    },'image/png');\n  };\n};\nconst reading=nativeRead19;\nfunction describe(txt){\n  if(typeof txt!=='string')return null;\n  let m;\n  try{m=parse(txt);}catch{return null;}\n  if(!usable19(m))return null;\n  const college=m.importFormat==='college';\n  if(!college)return {m,rank:[1,0],college};\n  const shots=['m2','a2','m3','a3','mf','af'];\n  let failures=0;\n  for(const t of m.teams){\n    for(const k of [...shots,'pts']){\n      if(!Number.isInteger(t.total[k])||t.players.some(p=>!Number.isInteger(p[k]))||t.players.reduce((n,p)=>n+p[k],0)!==t.total[k])failures++;\n    }\n    const checks=minuteChecks55(m,t);\n    if(checks.badPlayer||checks.badTotal)failures++;\n  }\n  return {m,rank:[failures===0?2:1,-failures],college};\n}\nconst sameGame=(a,b)=>a&&b&&a.m.teams.every((t,i)=>t.score===b.m.teams[i].score&&teamKey15(t.name)===teamKey15(b.m.teams[i].name));\nnativeRead19=async function(file,signal){\n  const original=originalFor.get(file);\n  if(!original){const txt=await reading(file,signal);current={file,url:sourceURL,mode:'Original'};return txt;}\n  let first,err;\n  try{first=await reading(file,signal);}catch(e){err=e;}\n  const a=describe(first);\n  if(!signal.aborted&&(!a||!a.m.importFormat||(a.college&&a.rank[0]<2))){\n    try{\n      const second=await reading(original,signal);\n      const b=describe(second);\n      if(b&&(!a||(sameGame(a,b)&&b.rank[0]>a.rank[0]))){\n        current={file:original,url:sourceURL,mode:'Original after retry'};\n        return second;\n      }\n    }catch(e){if(!err)err=e;}\n  }\n  if(first==null)throw err||Error('Photo recognition did not return data.');\n  current={file:original,url:sourceURL,mode:'Adjusted'};\n  return first;\n};\n// Direct input keeps the encoded photo unchanged. The explicit preview option\n// still supports manual rotation, cropping, and contrast for photos that need it.\nconst withPreview=handle, previousHome=home13;\nlet previewRequested=false;\nfunction manualScanOption(){\n  const controls=$('drop')?.querySelector('.actions');\n  if(!controls||$('advancedPhoto58'))return;\n  const btn=document.createElement('button');btn.id='advancedPhoto58';\n  btn.type='button';btn.className='secondary';\n  btn.textContent=fast18('Preview or crop photo','Previsualizar o recortar foto');\n  btn.onclick=()=>{previewRequested=true;$('file').click();};\n  controls.append(btn);\n}\n$('upload').addEventListener('click',()=>{previewRequested=false;},true);\n$('camera').addEventListener('click',()=>{previewRequested=false;},true);\nhome13=function(){previousHome();manualScanOption();};\nmanualScanOption();\nhandle=function(f){\n  const advanced=previewRequested;previewRequested=false;\n  if(!f||busy)return;\n  if(advanced||!(/[.](?:jpg|jpeg|png|webp)$/i.test(f.name)||f.type.startsWith('image/')))return withPreview(f);\n  scanClear();demo13=false;activeSavedKey13=null;radarInit=false;\n  return originalHandle(f);\n};\nconst showReview=renderReview;\nrenderReview=function(){\n  showReview();\n  if(!current||current.url!==sourceURL||!current.file.type.startsWith('image/'))return;\n  const box=$('warnings');\n  const label=document.createElement('p');label.className='caption2';\n  label.textContent=fast18('Reader ','Lector ')+(window.JSP_ACTIVE_READER||'56.0')+' · '+fast18(current.mode,({Original:'Original',Adjusted:'Ajustada','Original after retry':'Original tras reintento'})[current.mode]);\n  if(validate().some(w=>!w.startsWith('Reconocimiento automático'))){\n    const button=document.createElement('button');button.type='button';button.className='secondary';\n    button.textContent=fast18('Re-scan original photo','Volver a escanear original');\n    button.onclick=()=>originalHandle(current.file);\n    label.append(' ',button);\n  }\n  box.prepend(label);\n};\n$('edit').onclick=renderReview;\n})();\n</script>".encode('utf-8')
                 data=data[:end]+patch+scan_ui+data[end:]

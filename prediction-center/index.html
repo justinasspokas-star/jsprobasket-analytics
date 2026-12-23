@@ -904,7 +904,7 @@ window.jspCharts43=(function charts43(q,f,root,out){
   const oldRender=window.jspRender42;window.jspRender42=function(...args){const result=oldRender.apply(this,args);return result;};
   function clearCharts(){visual.replaceChildren();reliability.replaceChildren();empty.hidden=false;}
   window.jspClearVisual43=clearCharts;
-  if(researchOut)new MutationObserver(()=>{if(!researchOut.querySelector("#v43modelVisual"))clearCharts();}).observe(researchOut,{childList:true});
+  if(researchOut)new MutationObserver(()=>{if(!researchOut.querySelector("#v43modelVisual")){if(window.jspClearVisual43)window.jspClearVisual43();else clearCharts();}}).observe(researchOut,{childList:true});
   const fixtures=q("fixtures22"),top=fixtures.querySelector(".schedule-top"),body=el("div");body.id="v43calendarBody";for(let n of [...fixtures.children])if(n!==top)body.append(n);fixtures.append(body);
   const toggle=el("button","Ocultar calendario");toggle.id="v43calendarToggle";toggle.type="button";toggle.setAttribute("aria-controls",body.id);toggle.setAttribute("aria-expanded","true");top.append(toggle);
   const selection=el("p");selection.id="v43selected";selection.hidden=true;top.after(selection);

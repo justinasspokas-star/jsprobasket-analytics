@@ -955,13 +955,13 @@ parse=function(text){
   if(!a||!Array.isArray(a.teams)||a.teams.length!==2)return empty();
   const number=v=>Number.isSafeInteger(v)&&Math.abs(v)<=100000?v:null;
   const stat=p=>{const out={};for(const k of ['pts','m2','a2','m3','a3','mf','af','oreb','dreb','reb','ast','to','stl','blocks','blocked','pf','fd','pm','val','number'])out[k]=number(p[k]);out.min=/^\d{1,3}:[0-5]\d$/.test(p.min||'')?p.min:'';out.name=typeof p.name==='string'?p.name.slice(0,200):'';if(p.dnp===true)out.dnp=true;return out};
-  let m=blank();m.meta=String(a.meta||'').slice(0,300);m.importFormat=a.importFormat==='college'?'college':'fiba';m.periodType=a.periodType==='halves'?'halves':'quarters';m.minutePrecision=m.importFormat==='college'?'whole':'exact';m.quarters=Array.isArray(a.quarters)?a.quarters.filter(q=>Array.isArray(q)&&q.length===2&&q.every(n=>Number.isInteger(n)&&n>=0&&n<=200)).slice(0,12):[];
+  let m=blank();m.meta=String(a.meta||'').slice(0,300);m.importFormat=['college','universal'].includes(a.importFormat)?a.importFormat:'fiba';m.periodType=a.periodType==='halves'?'halves':'quarters';m.minutePrecision=m.importFormat==='college'?'whole':'exact';m.quarters=Array.isArray(a.quarters)?a.quarters.filter(q=>Array.isArray(q)&&q.length===2&&q.every(n=>Number.isInteger(n)&&n>=0&&n<=200)).slice(0,12):[];
   m.teams=a.teams.map(t=>{if(typeof t.name!=='string'||!t.name.trim()||!Array.isArray(t.players)||t.players.length>30||!t.total)throw Error();return {name:t.name.slice(0,200),score:number(t.score),total:stat(t.total),players:t.players.map(stat).filter(p=>p.name.trim())}});
-  if(m.teams.some(t=>t.score===null||t.players.length<3))return empty();
-  if(m.importFormat==='college'){if(Array.isArray(a.warnings))m.warnings.push(...a.warnings.filter(w=>typeof w==='string').slice(0,25).map(w=>w.slice(0,300)))}else m.warnings.push(fast18('FIBA LiveStats layout: confirm the original. Unprinted fields remain blank.','Formato FIBA LiveStats: confirma el original. Los campos no impresos quedan vacíos.'));betaReviewed17=false;m.betaSourceCompared=false;return m
+  if(m.importFormat!=='universal'&&m.teams.some(t=>t.score===null||t.players.length<3))return empty();
+  if(m.importFormat!=='fiba'){if(Array.isArray(a.warnings))m.warnings.push(...a.warnings.filter(w=>typeof w==='string').slice(0,25).map(w=>w.slice(0,300)))}else m.warnings.push(fast18('FIBA LiveStats layout: confirm the original. Unprinted fields remain blank.','Formato FIBA LiveStats: confirma el original. Los campos no impresos quedan vacíos.'));betaReviewed17=false;m.betaSourceCompared=false;return m
  }catch{return empty()}
 };
-const usable44base=usable19;usable19=function(m){return usable44base(m)&&m.teams.every(t=>t.players.length>0&&Number.isInteger(t.score))};
+const usable44base=usable19;usable19=function(m){return usable44base(m)&&m.teams.every(t=>t.players.length>0&&(m.importFormat==='universal'||Number.isInteger(t.score)))};
 
 
 function jspImpact45(p,duration=40){

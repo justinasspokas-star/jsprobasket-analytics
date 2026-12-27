@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LKL Intelligence | JSProBasket</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7f5;color:#172a2b;font:15px/1.5 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:20px}header{background:#fff;border-bottom:1px solid #dfe8e3;padding:14px 20px;display:flex;justify-content:space-between;gap:12px;align-items:center}a{color:#116b50;font-weight:700}h1{font-size:clamp(28px,5vw,45px);line-height:1.1;letter-spacing:-1.6px;margin:12px 0}h2{font-size:19px;margin:0 0 12px}.card{background:white;border:1px solid #e1e9e4;border-radius:18px;padding:20px;margin:14px 0}.muted{color:#667778;font-size:13px}.eyebrow{font-weight:800;letter-spacing:1.4px;font-size:11px;color:#116b50}.fields,.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.metric{background:#f4f7f5;padding:16px;border-radius:12px}.metric b{display:block;font-size:26px;letter-spacing:-1px}.field{display:grid;gap:6px;min-width:0}input,button,select{font:inherit}input[type=file]{width:100%;font-size:12px}input[type=text],select{border:1px solid #cbd9d0;border-radius:8px;padding:8px;width:100%}button{background:#116b50;color:white;border:0;border-radius:10px;font-weight:750;padding:12px 18px;cursor:pointer}button:disabled{opacity:.5}#status{white-space:pre-wrap}.error{color:#b42318}.ok{color:#116b50}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}th,td{padding:9px 10px;text-align:right;border-bottom:1px solid #e4e9e7}th:first-child,td:first-child{text-align:left}th{font-size:11px;color:#667778;text-transform:uppercase}.warn{background:#fff8e9;border-color:#e9d8ae}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.score{text-align:center}.score strong{font-size:clamp(32px,8vw,60px);letter-spacing:-2px}.hide,[hidden]{display:none!important}@media print{header,#upload,#download{display:none}.card{break-inside:avoid}body{background:white}main{padding:0}}
+</style></head><body><header><b>JSProBasket · Analytics</b><a href="/">← Box Score Reader</a></header><main><p class="eyebrow">LKL · ADVANCED GAME INTELLIGENCE · BETA</p><h1>Shot &amp; Lineup Intelligence</h1><p class="muted">Analyze finished LKL games from the original CSV exports. Files remain in your browser. No video or PDF required.</p>
+<section class="card" id="upload"><h2>Import LKL data</h2><p class="muted">Run your LKL Data Importer locally, then select the three CSV files from the same game. Automatic server-side URL import is not enabled on this build.</p><div class="fields"><label class="field">Play-by-play<input id="pbp" type="file" accept=".csv,text/csv"></label><label class="field">Shot chart<input id="shots" type="file" accept=".csv,text/csv"></label><label class="field">Team box score<input id="box" type="file" accept=".csv,text/csv"></label></div><div class="fields" style="margin:15px 0"><label class="field">Home name (optional)<input id="home" type="text" maxlength="60" placeholder="Home"></label><label class="field">Away name (optional)<input id="away" type="text" maxlength="60" placeholder="Away"></label></div><button id="analyze">Analyze game</button><p id="status" role="status" aria-live="polite"></p></section><div id="results" hidden></div></main><script>
+"use strict";
+function parseCSV(input){
+  const text=input.replace(/^\uFEFF/,""), rows=[]; let row=[],field="",quoted=false;
+  for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){field+='"';i++;}else quoted=false;}else field+=c;}
+    else if(c==='"'&&field==="")quoted=true;
+    else if(c===","){row.push(field);field="";}
+    else if(c==="\n"||c==="\r"){if(c==="\r"&&text[i+1]==="\n")i++;row.push(field);if(row.some(x=>x!==""))rows.push(row);row=[];field="";}
+    else field+=c;
+  }
+  if(quoted)throw Error("Unclosed CSV quote");
+  row.push(field);if(row.some(x=>x!==""))rows.push(row);
+  const headers=rows.shift();if(!headers||new Set(headers).size!==headers.length)throw Error("Invalid CSV headers");
+  return rows.map(r=>{if(r.length!==headers.length)throw Error("Invalid CSV row");return Object.fromEntries(headers.map((h,i)=>[h,r[i]]));});
+}
+function analyzeLKL(pbp,shots,box){
+  const sides=["home","away"],opp=s=>s==="home"?"away":"home",check=(x,m)=>{if(!x)throw Error(m);};
+  const num=x=>{check(x!==""&&x!=null&&/^\d+$/.test(String(x)),"Missing or invalid integer");return Number(x);};
+  const bool=x=>{check(x==="true"||x==="false"||x===true||x===false,"Invalid shot result");return x==="true"||x===true;};
+  const sum=(a,f)=>a.reduce((n,r)=>n+f(r),0),stats=(a,m= "success")=>({a:a.length,m:sum(a,r=>+bool(r[m]))});
+  const group=(a,key)=>{const out=new Map();for(const r of a){const k=key(r);if(!out.has(k))out.set(k,[]);out.get(k).push(r);}return out;};
+  const fg=r=>r.type==="2pt"||r.type==="3pt", ft=r=>r.type==="freethrow", shotLabel=r=>r.subtype==="jumpshot"?"Jump shot (unspecified)":r.subtype||"Unclassified";
+  const shotStats=a=>{const s=stats(a),three=stats(a.filter(r=>r.type==="3pt")).m,pts=2*s.m+three;return {fgm:s.m,fga:s.a,points:pts,fg_pct:s.a?100*s.m/s.a:null,efg_pct:s.a?100*(s.m+.5*three)/s.a:null,pps:s.a?pts/s.a:null};};
+  check(pbp.length&&shots.length&&box.length===2,"Incomplete feed");
+  const ids=new Set([...pbp,...shots,...box].map(r=>r.game_id));check(ids.size===1&&/^[1-9]\d*$/.test([...ids][0]||""),"Mixed or missing game ID");
+  const b=Object.fromEntries(box.map(r=>[r.team_side,r]));check(sides.every(s=>b[s]),"Missing team");
+  check(shots.every(r=>fg(r)&&sides.includes(r.team_side))&&pbp.filter(r=>fg(r)||ft(r)).every(r=>sides.includes(r.team_side)),"Invalid shot type or team");
+  check(new Set(shots.map(r=>r.shot_id)).size===shots.length&&shots.every(r=>r.shot_id),"Duplicate or missing shot IDs");
+  const p=[...pbp].sort((a,b)=>num(a.event_num)-num(b.event_num));check(new Set(p.map(r=>r.event_num)).size===p.length,"Duplicate event IDs");
+  const periods=Math.max(...p.map(r=>num(r.period)));check(periods>=4&&periods<=12&&p.every(r=>num(r.period)>=1),"Invalid period count");
+  const seconds=2400+(periods-4)*300;
+  const audit=[],teams=[],types=[],players=[],zones=[],quarters=[],lineups=[];
+  const names=new Map(), first=new Map(), active={home:new Set(),away:new Set()};
+  for(const r of p){if(sides.includes(r.team_side)&&r.player_id){const k=r.team_side+"|"+r.player_id;names.set(k,r.player||r.player_slug||r.player_id);if(r.type==="substitution"&&!first.has(k))first.set(k,r.subtype);}}
+  for(const [k,v] of first){const [s,id]=k.split("|");if(v==="out")active[s].add(id);}
+  const starters=Object.fromEntries(sides.map(s=>[s,[...active[s]].map(id=>names.get(s+"|"+id))]));
+  let lineOK=sides.every(s=>active[s].size===5),prevTime=0,score={home:0,away:0};
+  if(!lineOK)audit.push("Cannot infer five starters per team. Lineups unavailable.");
+  const lg=new Map(), qs=new Map();
+  function line(s){const ids=[...active[s]].sort(),key=s+"|"+ids.join("|");if(!lg.has(key))lg.set(key,{team_side:s,lineup:ids.map(id=>names.get(s+"|"+id)||id).sort().join(" · "),seconds:0,points_for:0,points_against:0,shots:[]});return lg.get(key);}
+  function quarter(s,n){const key=s+"|"+n;if(!qs.has(key))qs.set(key,{team_side:s,period:n,points:0,shots:[]});return qs.get(key);}
+  function disableLine(m){if(lineOK){audit.push(m+" Lineups unavailable.");lineOK=false;}}
+  for(const r of p){
+    const s=r.team_side,t=r.type,n=num(r.period),len=n<=4?600:300,clock=num(r.clock_seconds),elapsed=(n<=4?(n-1)*600:2400+(n-5)*300)+len-clock;
+    check(clock<=len&&elapsed>=prevTime&&elapsed<=seconds,"Invalid or reversed game clock");
+    if(lineOK&&elapsed>prevTime){if(!sides.every(k=>active[k].size===5))disableLine("Invalid lineup during live clock.");else sides.forEach(k=>line(k).seconds+=elapsed-prevTime);}
+    prevTime=elapsed;
+    const next={home:num(r.score_home),away:num(r.score_away)},points=(fg(r)||ft(r))&&bool(r.success)?(ft(r)?1:Number(t[0])):0;
+    for(const k of sides)check(next[k]-score[k]===(k===s?points:0),"Score event mismatch at "+r.event_num);
+    if(t==="substitution"&&lineOK){if(!sides.includes(s)||!r.player_id)disableLine("Invalid substitution.");
+      else if(r.subtype==="out"&&active[s].has(r.player_id))active[s].delete(r.player_id);
+      else if(r.subtype==="in"&&!active[s].has(r.player_id))active[s].add(r.player_id);else disableLine("Inconsistent substitution at "+r.event_num+".");
+    }else if(sides.includes(s)){
+      if(fg(r))quarter(s,n).shots.push(r);if(points)quarter(s,n).points+=points;
+      if(lineOK&&["2pt","3pt","freethrow","turnover","rebound","assist","steal","block","foul","foulon"].includes(t)){
+        if(!sides.every(k=>active[k].size===5))disableLine("Non-five-player lineup at action.");
+        else {if(r.player_id&&!active[s].has(r.player_id))audit.push("Event "+r.event_num+": "+(r.player||r.player_id)+" outside reconstructed lineup.");
+          if(fg(r))line(s).shots.push(r);if(points){line(s).points_for+=points;line(opp(s)).points_against+=points;}}
+      }
+    }
+    score=next;
+  }
+  if(lineOK&&seconds>prevTime){if(!sides.every(s=>active[s].size===5))disableLine("Invalid final lineup.");else sides.forEach(s=>line(s).seconds+=seconds-prevTime);}
+  for(const s of sides){
+    const r=b[s],v=k=>num(r[k]),ev=p.filter(x=>x.team_side===s),field=ev.filter(fg),sh=shots.filter(x=>x.team_side===s);
+    for(const t of ["2pt","3pt","freethrow"]){const prefix=t==="freethrow"?"free_throws":"field_goals",suffix=t==="freethrow"?"":"_"+t,a=stats(ev.filter(x=>x.type===t));
+      check(a.a===v(prefix+"_attempted"+suffix)&&a.m===v(prefix+"_made"+suffix),"Box/PBP "+s+" "+t+" mismatch");
+      if(t!=="freethrow"){const z=stats(sh.filter(x=>x.type===t),"made");check(z.a===a.a&&z.m===a.m,"Shot chart "+s+" "+t+" mismatch");}}
+    const all=shotStats(field);check(all.fga===v("field_goals_attempted_total")&&all.fgm===v("field_goals_made_total")&&score[s]===v("points")&&all.points+v("free_throws_made")===score[s],"Final box score mismatch");
+    for(const [tag,k] of [["offensive","offensive_rebounds"],["defensive","defensive_rebounds"]]){const n=ev.filter(x=>x.type==="rebound"&&x.subtype===tag).length;if(n!==v(k))audit.push(s+": "+k+" PBP "+n+" vs box "+v(k));}
+    const poss=all.fga+.44*v("free_throws_attempted")-v("offensive_rebounds")+v("turnovers");check(poss>0,"Invalid estimated possessions");
+    teams.push({team_side:s,score:score[s],...all,poss,ortg:100*score[s]/poss,ftm:v("free_throws_made"),fta:v("free_throws_attempted")});
+    for(const [key,a] of group(field,x=>x.type+"|"+shotLabel(x))){const [value,type]=key.split("|");types.push({team_side:s,value,type,...shotStats(a)});}
+    for(const [key,a] of group(field,x=>x.player_slug||x.player_id||"unknown")){players.push({team_side:s,player:a[0].player||key,...shotStats(a)});}
+    for(const [key,a] of group(sh,x=>x.type+"|"+(x.area||"Unspecified"))){const [value,zone]=key.split("|");zones.push({team_side:s,value,zone,...shotStats(a.map(x=>({...x,success:x.made})))});}
+    for(let n=1;n<=periods;n++){const q=quarter(s,n),{points:fieldPoints,...ss}=shotStats(q.shots);quarters.push({team_side:s,period:n,points:q.points,...ss});}
+    if(lineOK){const g=[...lg.values()].filter(x=>x.team_side===s);
+      if(sum(g,x=>x.seconds)!==seconds||sum(g,x=>x.points_for)!==score[s]||sum(g,x=>x.points_against)!==score[opp(s)])disableLine("Lineup totals mismatch.");
+      else for(const x of g){const {shots:st,...rest}=x;lineups.push({...rest,plus_minus:x.points_for-x.points_against,...shotStats(st)});}
+    }
+  }
+  const avg=sum(teams,t=>t.poss)/2;
+  return {game_id:[...ids][0],events:p.length,shot_count:shots.length,teams,types,players,zones,quarters,lineups:lineOK?lineups:[],starters:lineOK?starters:null,estimated_pace:avg*2400/seconds,estimated_seconds:seconds/(2*avg),issues:audit,validation:"Score, field goal and free throw counts reconciled; shot chart counts reconciled. Lineups reconstructed, not independently verified. Catch & shoot not inferred."};
+}
+const el=id=>document.getElementById(id), node=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n;};
+const fmt=(n,d=1)=>n==null?"—":Number(n).toFixed(d);
+function render(data){
+ const root=el("results");root.replaceChildren();root.hidden=false;
+ const names={home:el("home").value.trim()||"Home",away:el("away").value.trim()||"Away"};
+ const section=(title,desc,cls)=>{const c=node("section",null,"card "+(cls||""));c.append(node("h2",title));if(desc)c.append(node("p",desc,"muted"));root.append(c);return c;};
+ const table=(parent,cols,rows)=>{const wrap=node("div",null,"scroll"),t=node("table"),head=node("thead"),tr=node("tr");cols.forEach(c=>tr.append(node("th",c[0])));head.append(tr);t.append(head);const body=node("tbody");rows.forEach(r=>{const tr=node("tr");cols.forEach(c=>tr.append(node("td",c[1](r))));body.append(tr);});t.append(body);wrap.append(t);parent.append(wrap);};
+ const match=section("Game "+data.game_id,"Source: uploaded LKL exports · "+data.events+" events · "+data.shot_count+" field goal attempts");
+ const score=node("div",null,"score");score.append(node("div",names.home+" — "+names.away,"muted"),node("strong",data.teams.map(t=>t.score).join(" : ")));match.append(score);
+ const m=node("div",null,"metrics");for(const [k,v] of [["Estimated pace",fmt(data.estimated_pace,2)],["Game-clock proxy / possession",fmt(data.estimated_seconds,2)+" s"],["Validation","Counts reconciled"]]){const d=node("div",null,"metric");d.append(node("span",k,"muted"),node("b",v));m.append(d);}match.append(m);
+ const team=r=>names[r.team_side], fg=r=>r.fgm+"/"+r.fga, percent=r=>r.efg_pct==null?"—":fmt(r.efg_pct)+"%", pct=r=>r.fg_pct==null?"—":fmt(r.fg_pct)+"%";
+ table(section("Team efficiency","Possessions and ORtg are box-score estimates, not counted possessions."),[["Team",team],["FG",fg],["eFG%",percent],["PPS",r=>fmt(r.pps,2)],["Poss.",r=>fmt(r.poss,2)],["ORtg",r=>fmt(r.ortg,2)]],data.teams);
+ const sc=section("Shot types","Jump shot (unspecified) is not a Pull-Up or Catch & Shoot classification.");table(sc,[["Team",team],["Value",r=>r.value],["Type",r=>r.type],["FG",fg],["FG%",pct],["PPS",r=>fmt(r.pps,2)]],data.types);
+ table(section("Player shooting"),[["Player",r=>r.player],["Team",team],["FG",fg],["eFG%",percent],["PPS",r=>fmt(r.pps,2)]],[...data.players].sort((a,b)=>b.fga-a.fga));
+ table(section("Shot zones","Provider zone labels; no inferred shot mechanics."),[["Team",team],["Zone",r=>r.zone],["Value",r=>r.value],["FG",fg],["FG%",pct]],data.zones);
+ table(section("Quarter efficiency"),[["Team",team],["Period",r=>r.period],["PTS",r=>r.points],["FG",fg],["eFG%",percent]],data.quarters);
+ const lc=section("Lineup intelligence","Reconstructed from substitutions; not independently verified. If events contradict the inferred players, treat these as provisional.");
+ if(data.starters){for(const s of ["home","away"])lc.append(node("p",names[s]+" inferred starters: "+data.starters[s].join(", "),"muted"));
+ table(lc,[["Team",team],["Lineup",r=>r.lineup],["Time",r=>Math.floor(r.seconds/60)+":"+String(r.seconds%60).padStart(2,"0")],["PF",r=>r.points_for],["PA",r=>r.points_against],["+/-",r=>(r.plus_minus>0?"+":"")+r.plus_minus],["eFG%",percent]],[...data.lineups].sort((a,b)=>b.seconds-a.seconds));}
+ else lc.append(node("p","Lineup data withheld because reconstruction failed."));
+ const va=section("Data quality",data.validation,data.issues.length?"warn":"");if(data.issues.length){const ul=node("ul");data.issues.forEach(i=>ul.append(node("li",i)));va.append(ul);}
+ const btn=node("button","Download analysis JSON");btn.id="download";btn.onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify({...data,team_names:names},null,2)],{type:"application/json"})),a=node("a");a.href=u;a.download="lkl-"+data.game_id+"-analysis.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};root.append(btn);
+}
+el("analyze").onclick=async()=>{const status=el("status");el("results").hidden=true;el("results").replaceChildren();el("analyze").disabled=true;status.className="";status.textContent="Validating files…";try{const files=["pbp","shots","box"].map(id=>el(id).files[0]);if(files.some(f=>!f||f.size>3000000))throw Error("Select all three CSV files (maximum 3 MB each).");const contents=await Promise.all(files.map(f=>f.text()));const data=analyzeLKL(...contents.map(parseCSV));render(data);status.className="ok";status.textContent="Validated field goal, free throw and scoring counts. See data quality notes.";}catch(e){status.className="error";status.textContent=e.message;}finally{el("analyze").disabled=false;}};
+</script></body></html>

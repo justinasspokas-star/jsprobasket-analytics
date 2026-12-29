@@ -266,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_GET(self):
         route=urlsplit(self.path).path
+        if route in ('/player-dna','/player-dna/'):
+            return self.reply(200,(ROOT/'player-dna.html').read_bytes(),'text/html; charset=utf-8')
         if route in ('/lkl-analytics','/lkl-analytics/'):
             return self.reply(200,(ROOT/'lkl-analytics.html').read_bytes(),'text/html; charset=utf-8')
         if route=='/api/health':return self.reply(200,{'ok':True,'reader':'56.0','max_upload_mb':20})
@@ -292,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                 data=data.replace(b'nativeRead19(file,abort19.signal),115000',b'nativeRead19(file,abort19.signal),190000',1)
         if name=='index.html':
             # Independent browser-only module: does not modify the OCR or its state.
-            link=b'<div style="background:#fff;border-bottom:1px solid #e4e9e7;padding:8px 18px;text-align:center"><a style="color:#116b50;font-weight:750;text-decoration:none" href="/lkl-analytics">LKL Shot &amp; Lineup Intelligence &rarr;</a></div>'
+            link=b'<div style="background:#fff;border-bottom:1px solid #e4e9e7;padding:8px 18px;text-align:center"><a style="color:#116b50;font-weight:750;text-decoration:none" href="/lkl-analytics">LKL Shot &amp; Lineup Intelligence &rarr;</a> &nbsp; | &nbsp; <a style="color:#116b50;font-weight:750;text-decoration:none" href="/player-dna">Player DNA &rarr;</a></div>'
             data=re.sub(br'(<body\b[^>]*>)',lambda m:m.group(1)+link,data,count=1,flags=re.I)
         return self.reply(200,data,ctype)
     def do_POST(self):
